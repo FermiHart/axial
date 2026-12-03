@@ -8,11 +8,20 @@
  * siblings again. Strings are validated even when no path selects them.
  */
 #include "axi_json.h"
+#include "axi_hash.h"
 
 #include <stdint.h>
 #include <string.h>
 
 #define JSON_MAX_DEPTH 64u
+
+/* Wave 4: exact per-object key-hash table, one per validation. `key_tab`
+ * holds the decoded-key hashes of the objects on the current parse path
+ * (each jobject frame owns the slice [tab_base, key_tab_len) and restores
+ * the length on exit, so siblings never see each other's keys). It is
+ * caller-owned stack memory in axi_json_validate — never shared, never
+ * static (INV-704). NULL on lookup cursors, which never check keys. */
+#define JSON_KEY_TAB_CAP 2048u
 
 typedef struct {
     const char *p;
@@ -20,6 +29,9 @@ typedef struct {
     size_t      pos;
     size_t     *work;
     int         check_keys;
+    uint64_t   *key_tab;
+    size_t      key_tab_cap;
+    size_t      key_tab_len;
 } jcur;
 
 static int jcharge(jcur *c, size_t n)
@@ -342,10 +354,42 @@ static int jarray(jcur *c, unsigned depth)
     }
 }
 
+/* Exact duplicate probe over the prior validated siblings of this object:
+ * rescan from the object's start, comparing decoded keys. 0 = no duplicate
+ * found, -1 = duplicate found or the rescan itself failed to parse (both
+ * are refusal for the caller). This is the only place that decides
+ * duplication; every other check below is a filter that may only skip it
+ * when a duplicate is impossible. */
+static int jobject_probe_dup(jcur *c, unsigned depth, size_t fields,
+                             size_t key_start, size_t koff, size_t klen,
+                             uint64_t hash)
+{
+    jcur probe = *c;
+    probe.pos = fields; probe.check_keys = 0;
+    for (;;) {
+        size_t other, olen;
+        jskip_ws(&probe);
+        if (probe.pos >= key_start) break;
+        if (jstring_raw(&probe, &other, &olen) != 0) return -1;
+        if (jkey_hash(probe.p + other, olen) == hash &&
+            jkey_equal(probe.p + other, olen, c->p + koff, klen)) return -1;
+        jskip_ws(&probe);
+        if (jexpect(&probe, ':') != 0) return -1;
+        jskip_ws(&probe);
+        if (jvalue(&probe, depth) != 0) return -1;
+        jskip_ws(&probe);
+        if (jexpect(&probe, ',') != 0) return -1;
+    }
+    return 0;
+}
+
 static int jobject(jcur *c, unsigned depth)
 {
     size_t fields;
     uint64_t seen = 0;
+    /* This frame's slice of the shared key table; restored on every exit
+     * so a nested object's keys never leak into its siblings' checks. */
+    size_t tab_base = c->key_tab ? c->key_tab_len : 0;
     if (jexpect(c, '{') != 0) return -1;
     fields = c->pos;
     jskip_ws(c);
@@ -354,38 +398,71 @@ static int jobject(jcur *c, unsigned depth)
         size_t koff, klen, key_start;
         uint64_t hash, bit;
         jskip_ws(c); key_start = c->pos;
-        if (jstring_raw(c, &koff, &klen) != 0) return -1;
+        if (jstring_raw(c, &koff, &klen) != 0) {
+            if (c->key_tab) c->key_tab_len = tab_base;
+            return -1;
+        }
         hash = jkey_hash(c->p + koff, klen);
         bit = UINT64_C(1) << (hash & 63);
-        /* Bloom filter is an optimization only. Collisions always fall back
-         * to exact decoded equality. Probe only prior validated siblings;
-         * suppress duplicate recursion while skipping their values. */
-        if (c->check_keys && (seen & bit)) {
-            jcur probe = *c;
-            probe.pos = fields; probe.check_keys = 0;
-            for (;;) {
-                size_t other, olen;
-                jskip_ws(&probe);
-                if (probe.pos >= key_start) break;
-                if (jstring_raw(&probe, &other, &olen) != 0) return -1;
-                if (jkey_hash(probe.p + other, olen) == hash &&
-                    jkey_equal(probe.p + other, olen, c->p + koff, klen)) return -1;
-                jskip_ws(&probe);
-                if (jexpect(&probe, ':') != 0) return -1;
-                jskip_ws(&probe);
-                if (jvalue(&probe, depth) != 0) return -1;
-                jskip_ws(&probe);
-                if (jexpect(&probe, ',') != 0) return -1;
+        /* Wave 4: the old code probed on every set Bloom bit. A 64-bit
+         * filter saturates past ~64 keys, so validation re-parsed all
+         * prior siblings (values included) for almost every later key:
+         * O(keys^2 * value size) work — a 600-key document cost ~11 ms
+         * and a 1200-key one blew the shared work bound and was refused.
+         * The Bloom bit is now only a pre-filter, and the exact
+         * per-frame key hashes decide:
+         *  - bit clear: no prior key in this object shares the bit, so
+         *    none can be equal (equal decoded keys hash equal); the key
+         *    is definitely new — record it, no probe.
+         *  - bit set: scan this frame's exact hashes; a miss is again
+         *    proof of novelty (equal keys hash equal), a hit falls back
+         *    to the exact decoded probe (hash collisions included).
+         *  - table full (or absent): the old Bloom-triggered exact probe.
+         * Accept/refuse is unchanged: only the exact probe refuses, and
+         * it sees exactly the same prior siblings as before. */
+        if (c->check_keys && !(seen & bit)) {
+            if (c->key_tab && c->key_tab_len < c->key_tab_cap)
+                c->key_tab[c->key_tab_len++] = hash;
+        } else if (c->check_keys && c->key_tab &&
+                   c->key_tab_len < c->key_tab_cap) {
+            int found = 0;
+            size_t i;
+            for (i = tab_base; i < c->key_tab_len; i++)
+                if (c->key_tab[i] == hash) { found = 1; break; }
+            if (found) {
+                if (jobject_probe_dup(c, depth, fields, key_start,
+                                      koff, klen, hash) != 0) {
+                    c->key_tab_len = tab_base;
+                    return -1;
+                }
+            } else {
+                c->key_tab[c->key_tab_len++] = hash;
+            }
+        } else if (c->check_keys && (seen & bit)) {
+            if (jobject_probe_dup(c, depth, fields, key_start,
+                                  koff, klen, hash) != 0) {
+                if (c->key_tab) c->key_tab_len = tab_base;
+                return -1;
             }
         }
         seen |= bit;
         jskip_ws(c);
-        if (jexpect(c, ':') != 0) return -1;
+        if (jexpect(c, ':') != 0) {
+            if (c->key_tab) c->key_tab_len = tab_base;
+            return -1;
+        }
         jskip_ws(c);
-        if (jvalue(c, depth) != 0) return -1;
+        if (jvalue(c, depth) != 0) {
+            if (c->key_tab) c->key_tab_len = tab_base;
+            return -1;
+        }
         jskip_ws(c);
         if (jexpect(c, ',') == 0) continue;
-        return jexpect(c, '}');
+        {
+            int rc = jexpect(c, '}');
+            if (c->key_tab) c->key_tab_len = tab_base;
+            return rc;
+        }
     }
 }
 
@@ -411,7 +488,11 @@ int axi_json_validate(const char *doc, size_t len)
 {
     if (!doc || len == 0 || len > AXI_JSON_SCRATCH_SIZE) return -1;
     size_t work = 0;
-    jcur c = { doc, len, 0, &work, 1 };
+    /* One exact key-hash table for this validation (16 KiB, this frame
+     * only): jobject frames share it with save/restore, so the cost is
+     * flat, not per nesting level. */
+    uint64_t key_tab[JSON_KEY_TAB_CAP];
+    jcur c = { doc, len, 0, &work, 1, key_tab, JSON_KEY_TAB_CAP, 0 };
     jskip_ws(&c);
     if (jvalue(&c, 1) != 0) return -1;
     jskip_ws(&c);
@@ -516,20 +597,24 @@ static int jpath_valid(const char *p, size_t n)
     return 1;
 }
 
-static int json_lookup(const char *doc, size_t len, const char *path, size_t plen,
-                       char *scratch, size_t scratch_cap, axi_json_value *value,
-                       int unicode_escapes)
+/* The walk over an already-validated document. `validate` selects whether
+ * the whole-document validation runs first (uncached entry points) or was
+ * already done by the caller (cached entry points, same verdict). */
+static int json_lookup_validated(const char *doc, size_t len, const char *path,
+                                 size_t plen, char *scratch, size_t scratch_cap,
+                                 axi_json_value *value, int unicode_escapes,
+                                 int validate)
 {
     if (!doc || !path || !value || !scratch
             || scratch_cap == 0 || scratch_cap > AXI_JSON_SCRATCH_SIZE)
         return -1;
-    if (axi_json_validate(doc, len) != 0) return -1;
+    if (validate && axi_json_validate(doc, len) != 0) return -1;
     if (!jpath_valid(path, plen)) return AXI_JSON_INVALID;
 
     /* The finder reports slice-relative offsets; the slice origin is
      * (c.p - c.pos), so the absolute position is a single addition. */
     size_t work = 0;
-    jcur c = { doc, len, 0, &work, 0 };
+    jcur c = { doc, len, 0, &work, 0, NULL, 0, 0 };
     jskip_ws(&c);
     const char *p = path + 1;   /* "$" consumed; every segment starts at ./[ */
     const char *pend = path + plen;
@@ -605,10 +690,88 @@ static int json_lookup(const char *doc, size_t len, const char *path, size_t ple
     return AXI_JSON_FOUND;
 }
 
+static int json_lookup(const char *doc, size_t len, const char *path, size_t plen,
+                       char *scratch, size_t scratch_cap, axi_json_value *value,
+                       int unicode_escapes)
+{
+    return json_lookup_validated(doc, len, path, plen, scratch, scratch_cap,
+                                 value, unicode_escapes, 1);
+}
+
+/* ---- Wave 4: per-invocation validation cache ------------------------------ */
+
+/* Does the cache hold a verdict for exactly these bytes? Small documents
+ * are compared verbatim (exact); large ones by SHA-256 (the house hash).
+ * The document pointer is identity context only — the bytes decide. */
+static int json_cache_hit(const axi_json_doc_cache *cache,
+                          const char *doc, size_t len)
+{
+    uint8_t digest[32];
+    if (!cache || cache->state == 0 || !doc || cache->len != len) return 0;
+    if (len <= AXI_JSON_CACHE_SMALL_MAX)
+        return memcmp(cache->small, doc, len) == 0;
+    axi_sha256(doc, len, digest);
+    return memcmp(cache->fingerprint, digest, sizeof digest) == 0;
+}
+
+static void json_cache_store(axi_json_doc_cache *cache, const char *doc,
+                             size_t len, int valid)
+{
+    cache->doc = doc;
+    cache->len = len;
+    cache->state = valid ? 1 : -1;
+    if (len <= AXI_JSON_CACHE_SMALL_MAX) {
+        memcpy(cache->small, doc, len);
+        memset(cache->fingerprint, 0, sizeof cache->fingerprint);
+    } else {
+        axi_sha256(doc, len, cache->fingerprint);
+    }
+}
+
+/* Validate once per cache lifetime, then walk. A hit reuses the verdict
+ * only for byte-identical input; anything else revalidates and restores
+ * the cache to the new document. Validation failure is cached too: the
+ * same bytes are refused again without a second parse, and a mutated
+ * document is revalidated (it may become valid — that is a new verdict
+ * for new bytes, never a stale accept). */
+static int json_lookup_cached(axi_json_doc_cache *cache, const char *doc,
+                              size_t len, const char *path, size_t plen,
+                              char *scratch, size_t scratch_cap,
+                              axi_json_value *value, int unicode_escapes)
+{
+    if (!cache)
+        return json_lookup_validated(doc, len, path, plen, scratch,
+                                     scratch_cap, value, unicode_escapes, 1);
+    if (!doc || !path || !value || !scratch
+            || scratch_cap == 0 || scratch_cap > AXI_JSON_SCRATCH_SIZE)
+        return -1;
+    if (len == 0 || len > AXI_JSON_SCRATCH_SIZE) return -1;
+    if (json_cache_hit(cache, doc, len)) {
+        if (cache->state < 0) return AXI_JSON_INVALID;
+        return json_lookup_validated(doc, len, path, plen, scratch,
+                                     scratch_cap, value, unicode_escapes, 0);
+    }
+    {
+        int valid = axi_json_validate(doc, len) == 0;
+        json_cache_store(cache, doc, len, valid);
+        if (!valid) return -1;
+        return json_lookup_validated(doc, len, path, plen, scratch,
+                                     scratch_cap, value, unicode_escapes, 0);
+    }
+}
+
 int axi_json_get_typed(const char *doc, size_t len, const char *path, size_t plen,
                        char *scratch, size_t scratch_cap, axi_json_value *out)
 {
     return json_lookup(doc, len, path, plen, scratch, scratch_cap, out, 1);
+}
+
+int axi_json_get_typed_cached(axi_json_doc_cache *cache, const char *doc, size_t len,
+                              const char *path, size_t plen,
+                              char *scratch, size_t scratch_cap, axi_json_value *out)
+{
+    return json_lookup_cached(cache, doc, len, path, plen, scratch,
+                              scratch_cap, out, 1);
 }
 
 int axi_json_get(const char *doc, size_t len, const char *path, size_t plen,
@@ -618,6 +781,20 @@ int axi_json_get(const char *doc, size_t len, const char *path, size_t plen,
     axi_json_value value;
     if (!out || !outlen) return -1;
     if (json_lookup(doc, len, path, plen, scratch, scratch_cap, &value, 0) != 0)
+        return -1;
+    *out = value.bytes; *outlen = value.length;
+    return 0;
+}
+
+int axi_json_get_cached(axi_json_doc_cache *cache, const char *doc, size_t len,
+                        const char *path, size_t plen,
+                        char *scratch, size_t scratch_cap,
+                        const char **out, size_t *outlen)
+{
+    axi_json_value value;
+    if (!out || !outlen) return -1;
+    if (json_lookup_cached(cache, doc, len, path, plen, scratch,
+                           scratch_cap, &value, 0) != 0)
         return -1;
     *out = value.bytes; *outlen = value.length;
     return 0;

@@ -22,8 +22,9 @@ $HOSTCC $CPPFLAGS $CFLAGS $SAN_FLAGS -Isrc -Iinclude -Ivendor \
     src/axi_compile_budget.c src/axi_mem_account.c \
     $LDFLAGS -o "$TEST_BUILD/diag" $LDLIBS
 "$TEST_BUILD/diag"
-$HOSTCC $CPPFLAGS $CFLAGS $SAN_FLAGS -Isrc \
-    tests/audit40/frontend_json.c src/axi_json.c $LDFLAGS -o "$TEST_BUILD/json" $LDLIBS
+$HOSTCC $CPPFLAGS $CFLAGS $SAN_FLAGS -Isrc -Iinclude -Ivendor \
+    tests/audit40/frontend_json.c src/axi_json.c src/axi_hash.c \
+    src/axi_alloc.c $LDFLAGS -o "$TEST_BUILD/json" $LDLIBS
 "$TEST_BUILD/json"
 $HOSTCC $CPPFLAGS $CFLAGS $SAN_FLAGS -DAXI_ALLOC_FAILPOINT -DAXI_TEST_ALLOCATION_TRACKING \
     -ffunction-sections -fdata-sections -Isrc -Iinclude -Ivendor \

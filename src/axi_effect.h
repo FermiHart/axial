@@ -71,6 +71,28 @@ struct axi_host_eff_ctx;
 typedef struct {
     char  name[AXI_CAP_MAX][AXI_CAPNAME];
     int   n;
+    /* Wave 2: `axi_grants_verify` cache. The full check is O(n^2) (pairwise
+     * duplicate scan) and every OP_EFF paid it through `axi_grants_has` /
+     * `axi_grants_cap_matches`. `verify_snap` holds the exact set the last
+     * full verification ran on; a later call only re-runs the full check
+     * when the snapshot differs (name bytes or count), so a set verified
+     * once at invocation opening costs one bounded memcmp per later check.
+     * The cache is invalidated by ANY content change, including direct
+     * writes to `name`/`n` behind the API, because the snapshot comparison
+     * sees the bytes, not a generation counter. `verify_full_count` counts
+     * full verifications (test hook: an unchanged set must not raise it).
+     * Cache updates cast away const inside `axi_grants_verify`: every
+     * grants object in-tree is caller-owned writable memory (stack/heap,
+     * never static const); a genuinely read-only grants set must not be
+     * passed to verify. The cache is per-object, so concurrent invocations
+     * sharing one grants object would race on it exactly as they would on
+     * `axi_grants_add`; no in-tree caller shares one (each invocation owns
+     * its copy or its own CLI options struct). */
+    char     verify_snap[AXI_CAP_MAX][AXI_CAPNAME];
+    int      verify_snap_n;
+    int      verify_result;
+    int      verify_cached;
+    uint64_t verify_full_count;
 } axi_grants;
 
 void axi_grants_init(axi_grants *g);

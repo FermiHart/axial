@@ -66,7 +66,15 @@ ssize_t audit80_read(int fd, void *bytes, size_t len)
     }
     if ((fault == AF80_CONTROL_READ && fd_suffix(fd, "/authority_v1"))
             || (fault == AF80_CONFIG_READ && fd_suffix(fd, "/config"))
-            || (fault == AF80_BOOT_READ && fd_suffix(fd, "/boot_id"))) {
+            || (fault == AF80_BOOT_READ
+                && (fd_suffix(fd, "/boot_id")
+                    /* Wave 7: in containers /proc/sys files are often
+                     * reported by readlink as "... (deleted)" (the
+                     * boot-id fd still reads the live UUID); match that
+                     * form too, or the injected boot-read fault never
+                     * fires and the case fails with hits=0. The fault
+                     * still fires exactly on the boot-id read. */
+                    || fd_suffix(fd, "/boot_id (deleted)")))) {
         fault_hits++; errno = EIO; return -1;
     }
     return read(fd, bytes, len);

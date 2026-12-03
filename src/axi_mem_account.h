@@ -29,11 +29,19 @@ typedef struct axi_mem_host_allocator {
 
 struct axi_mem_allocation_header;
 
+/* Direct-mapped cache of recently freed header addresses (Wave 7).
+ * Must stay a power of two: freed_slot() masks with it. */
+#define AXI_MEM_FREED_SLOTS 16
+
 typedef struct axi_mem_account {
     size_t limit;
     size_t live;
     size_t peak;
     size_t fixed;
+    /* Sum of `charged` over live allocations (excludes `fixed`). Kept
+     * incremental by every mutator so the hot path can check
+     * `live == fixed + allocated` in O(1) instead of re-summing the list. */
+    size_t allocated;
     axi_mem_failure_cause failure;
     size_t failed_request;
     axi_mem_failure_cause denied_failure;
@@ -41,6 +49,12 @@ typedef struct axi_mem_account {
     axi_mem_host_allocator host;
     struct axi_mem_allocation_header *active;
     size_t active_count;
+    /* Recently freed header addresses, direct-mapped by address (see
+     * freed_slot() in axi_mem_account.c). A slot holds a pointer to a
+     * block that is back with the host: it is only ever compared, never
+     * dereferenced. An alloc clears the slot its new header lands in,
+     * so a reused address is never mistaken for a freed one. */
+    struct axi_mem_allocation_header *recently_freed[AXI_MEM_FREED_SLOTS];
     /* Optional parent reservation hooks. Configure only on a fresh account;
      * they must not re-enter it. Heap storage is forwarded by host callbacks.
      * NULL preserves the standalone v1 accounting behavior. */

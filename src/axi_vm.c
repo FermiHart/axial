@@ -33,6 +33,7 @@
 #include "axi_platform.h"
 #include <stdio.h>
 #include <stdlib.h>
+#include <stddef.h>
 #include <string.h>
 #include "axi_osif.h"   /* AXI-INV-064: one door for the streams */
 
@@ -89,6 +90,16 @@ typedef struct {
     const char *trusted_key_path; /* explicit trust inherited by proc.Spawn */
     uint64_t fuel_budget;
     uint64_t fuel_used;
+    /* Wave 5 — batched fuel. The dispatch loop banks each instruction's
+     * cost here instead of storing V->fuel_used per instruction, and
+     * settles the bank at batch boundaries, before any fuel-observing
+     * call (nested cell, host effect, trace step), and on every exit
+     * of run_cell_execute (see its wrapper). Invariant at every settle
+     * point: V->fuel_used + fuel_pending <= frame_ceiling, so the add
+     * cannot wrap; fuel_pending is 0 whenever control leaves the inner
+     * loop for a nested frame. The trapping instruction is never banked
+     * (exact mode) or can never exist inside a fast batch (see below). */
+    uint64_t fuel_pending;
     int trapped;
     axi_trace *tr;    /* W17: NULL = off; a witness costs nothing unasked */
     /* W19 — the effect plane. All three are NULL for a pure run, and a pure
@@ -113,6 +124,13 @@ typedef struct {
     int              json_scratch_reserved;
     char            *json_scratch; /* INV-704: owned per context, no TLS */
     size_t           json_used; /* AX30: decoded values never overwrite live predecessors */
+    /* Wave 4: one JSON validation per invocation. The cache lives in this
+     * per-invocation `vm` (stack, zero-initialised by the caller's
+     * designated initialiser) and dies with it; it is keyed by document
+     * bytes (verbatim copy <= 1 KiB, SHA-256 above), never by pointer
+     * alone, so a mutated document revalidates instead of reusing a
+     * stale verdict. The walk still runs on every json.get. */
+    axi_json_doc_cache json_cache;
 } vm;
 
 typedef struct {
@@ -120,6 +138,14 @@ typedef struct {
     uint64_t frame_ceiling;
     int local_fuel_limit;
     uint32_t nregs;
+    /* Wave 5: run_cell_prepare proved that every instruction in this
+     * cell passes the per-instruction register check (same predicate
+     * the loop used to apply). The loop then skips that check. When 0
+     * the loop keeps the exact per-instruction check, so a module with
+     * an out-of-range register still traps at the first such
+     * instruction it actually executes, with that instruction's fuel
+     * charged — never eagerly, never at a different pc. */
+    int regs_ok;
 } vm_frame;
 
 struct axi_vm_contract_invocation {
@@ -162,17 +188,103 @@ static void vm_plain_scratch_free(vm *V)
 
 static vval VUNIT(void) { vval v; memset(&v, 0, sizeof v); return v; }
 
-/* Return by value: callers may publish over the union's own register. */
-static vval union_payload(const vval *value)
+/* Wave 6 — slim vval hot path: targeted initialisation instead of a
+ * whole-struct memset/copy on every constructed value.
+ *
+ * DECISION (cap_proof NOT split out): moving cap_proof[32] to a side
+ * table would shrink vval from 88 to 56 bytes, but the proof must travel
+ * with the value through every copy site — OP_MOV, the OP_CALL argument
+ * window (memmove/memcpy over the slab), RET/UCHK returns, the VLA and
+ * slab frames, the embed a[16] arrays and single-value locals — and
+ * through public_to_vm/vm_to_public. Any missed site silently drops or
+ * forges a capability proof, which is the security-critical invariant
+ * of the whole capability plane. The measured hot cost is not the
+ * struct size in storage (frames are zeroed once per call) but the
+ * 88-byte memset/copy paid per constructed value in the dispatch loop
+ * (LDK/EQ/UMAKE/UTAG/EFF, arith's `*out = *x`, vcmp_lt's memset), so
+ * targeted initialisation captures the gain without touching the proof
+ * invariant. Frame birth (run_cell_unaccounted's VUNIT loop, the slab
+ * memset in vm_reg_slab_push) keeps the full zeroing: registers are
+ * born zeroed, proof included. public_to_vm also keeps its full VUNIT:
+ * it is the cold entry/builtin path and its outputs are copied whole
+ * into frames, so they must be fully initialised. The hot constructors
+ * publish straight into the destination register (LDK, UMAKE, UPAY/
+ * UCHK, EFF, arith, vcmp_lt, EQ, UTAG) with inputs snapshotted first
+ * wherever the destination may alias an input — no temporary vval is
+ * ever copied whole, so no uninitialised proof bytes are ever moved.
+ *
+ * Invariant that makes this sound: a vval's cap_proof (and cap_slot /
+ * cap_generation) is meaningful ONLY when kind == VK_CAP. The only
+ * constructor of VK_CAP is public_to_vm, which keeps its explicit
+ * proof memcpy. Every other constructor below produces a non-CAP kind
+ * and leaves cap_proof untouched (possibly stale bytes from a previous
+ * value in the same register). All readers are kind-gated, so stale
+ * proof bytes are never observed:
+ *   - value_equal reads the proof only in its VK_CAP case;
+ *   - manifest_type_matches checks kind == VK_CAP first;
+ *   - vm_to_public copies slot/generation/proof only for VK_CAP
+ *     (gated in Wave 6; its output was memset to zero first, so a
+ *     non-CAP public value now carries a zero proof instead of a
+ *     stale copy — no consumer reads a non-CAP proof, see below);
+ *   - run_cell_prepare recomputes the proof for CAP-typed parameters,
+ *     but a non-CAP argument traps with AXI-R025 either way, because
+ *     manifest_type_matches fails on the kind — same code, same pc.
+ *   - the trace projection never reads cap fields.
+ * The only other axiom is that the constructors below set every field
+ * observable for the destination kind (kind, aux, pay_kind, bits, s,
+ * slen, atom, atom_len, cap_slot, cap_generation): the trace reads
+ * kind/aux/pay_kind/bits/s/slen, vm_to_public reads the kind-gated
+ * fields above, value_equal reads kind-gated fields. A test
+ * (tests/audit40/vm_wave6.c) pins this: a register that previously
+ * held a str or a CAP, overwritten by LDK/ADD/LT/EQ/UTAG/UMAKE, must
+ * publish with s/atom NULL, lengths zero and a zero cap_proof, while
+ * a MOV'd CAP still round-trips its proof bit-exact and EQ on CAPs
+ * still compares proofs. */
+
+/* Zero every vval field except cap_proof: the bytes before the proof
+ * (kind..cap_generation) and the bytes after it (bits..atom_len). */
+static void vval_zero_hot(vval *v)
 {
-    vval payload = VUNIT();
-    payload.kind = value->pay_kind;
-    payload.bits = value->bits;
-    payload.s = value->s;
-    payload.slen = value->slen;
-    payload.atom = value->atom;
-    payload.atom_len = value->atom_len;
-    return payload;
+    memset(v, 0, offsetof(vval, cap_proof));
+    memset(&v->bits, 0, sizeof *v - offsetof(vval, bits));
+}
+
+/* Publish a scalar (u64/i64/f64/bool) result: kind + bits, everything
+ * else observable zeroed, cap_proof untouched (see above). Callers must
+ * have consumed both operands first: out may alias an input, and the
+ * kind argument is evaluated before any store. */
+static void vval_set_scalar(vval *out, uint8_t kind, uint64_t bits)
+{
+    out->kind = kind;
+    out->aux = 0;
+    out->pay_kind = 0;
+    out->cap_slot = 0;
+    out->cap_generation = 0;
+    out->bits = bits;
+    out->s = NULL;
+    out->slen = 0;
+    out->atom = NULL;
+    out->atom_len = 0;
+}
+
+/* Write a union's payload into `out`, which may alias the union
+ * itself (UPAY/UCHK publish over the union's own register): every
+ * field is snapshotted before `out` is touched. */
+static void union_payload_into(const vval *value, vval *out)
+{
+    uint8_t kind = value->pay_kind;
+    uint64_t bits = value->bits;
+    const char *s = value->s;
+    uint32_t slen = value->slen;
+    const char *atom = value->atom;
+    uint32_t atom_len = value->atom_len;
+    vval_zero_hot(out);
+    out->kind = kind;
+    out->bits = bits;
+    out->s = s;
+    out->slen = slen;
+    out->atom = atom;
+    out->atom_len = atom_len;
 }
 
 static int bytes_equal(const char *a, uint32_t alen,
@@ -253,6 +365,10 @@ static int public_to_vm(const axi_vval *in, vval *out)
      * CAP identity and union kind; it never narrows a hostile value. */
     uint8_t payload_kind = VK_UNIT;
     if (!in || !out) return 0;
+    /* Full zeroing, not the Wave 6 hot zeroing: public_to_vm's outputs
+     * are copied whole into frames (embed a[16], builtin results), so
+     * they must be fully initialised, proof included. This is the cold
+     * entry/builtin path, not the dispatch loop. */
     *out = VUNIT();
     switch (in->kind) {
     case VB_UNIT: out->kind = VK_UNIT; break;
@@ -350,9 +466,15 @@ static int vm_to_public(const vval *in, axi_vval *out, int legacy_error_shape)
     out->kind = kind;
     out->tag = in->aux;
     out->payload_kind = payload_kind;
-    out->cap_slot = in->cap_slot;
-    out->cap_generation = in->cap_generation;
-    memcpy(out->cap_proof, in->cap_proof, sizeof out->cap_proof);
+    /* Wave 6: slot/generation/proof are meaningful only for VK_CAP
+     * (see the invariant above VUNIT); out was memset to zero at the
+     * top of this function, so every other kind publishes zeros here
+     * instead of a stale copy of the register's previous value. */
+    if (in->kind == VK_CAP) {
+        out->cap_slot = in->cap_slot;
+        out->cap_generation = in->cap_generation;
+        memcpy(out->cap_proof, in->cap_proof, sizeof out->cap_proof);
+    }
     out->bits = in->bits;
     out->s = in->s;
     out->slen = in->slen;
@@ -477,7 +599,7 @@ static int contract_return_ok(vm *V, const axb_cell *cell, uint32_t pc,
         vval payload;
         if (value->kind != VK_UNION || value->aux >= manifest->nreturns)
             goto refused;
-        payload = VUNIT();
+        vval_zero_hot(&payload);
         payload.kind = value->pay_kind;
         payload.bits = value->bits;
         payload.s = value->s;
@@ -520,9 +642,11 @@ static int arith(vm *V, const axb_cell *c, uint32_t pc, uint8_t op,
         }
         /* Destination registers may alias either input. Publish only after
          * both operands have been consumed, including a divisor of zero. */
-        *out = *x;
-        memcpy(&out->bits, &r, 8);
-        out->bits = canonical_f64_bits(out->bits);
+        {
+            uint64_t rb;
+            memcpy(&rb, &r, 8);
+            vval_set_scalar(out, x->kind, canonical_f64_bits(rb));
+        }
         return 1;
     }
     uint64_t a = x->bits, b = y->bits, r = 0;
@@ -550,8 +674,7 @@ static int arith(vm *V, const axb_cell *c, uint32_t pc, uint8_t op,
         } else r = a % b;
         break;
     }
-    *out = *x;
-    out->bits = r;
+    vval_set_scalar(out, x->kind, r);
     return 1;
 }
 
@@ -570,9 +693,33 @@ static int vcmp_lt(vm *V, const axb_cell *c, uint32_t pc,
         lt = a < b; eq = (a == b);       /* NaN: !lt && !eq — total refusal below */
     }
     else lt = x->bits < y->bits;         /* INV-002: unsigned cmp stays unsigned */
-    memset(out, 0, sizeof *out);
-    out->kind = VK_BOOL;
-    out->bits = or_eq ? (uint64_t)(lt || eq) : (uint64_t)lt;
+    vval_set_scalar(out, VK_BOOL,
+                    or_eq ? (uint64_t)(lt || eq) : (uint64_t)lt);
+    return 1;
+}
+
+/* Wave 5 — pre-validate register indices for one cell. The predicate
+ * is exactly the loop's old per-instruction check: a is always an index,
+ * and b (and cc for three-operand forms) only for RA_RB / RA_RB_RC.
+ * Operands that are not registers (const index, jump offset, call/effect/
+ * builtin indices, builtin argument windows) are NOT covered here and
+ * keep their own checks in the opcode bodies. Pure: it never traps, it
+ * only reports whether the fast path (skip the per-instruction check)
+ * is sound for this cell. */
+static int vm_cell_regs_valid(const axb_cell *c, uint32_t nr)
+{
+    uint32_t i;
+    for (i = 0; i < c->nc; i++) {
+        uint32_t w = c->code[i];
+        uint8_t op = (uint8_t)w, a = (uint8_t)(w >> 8),
+                b = (uint8_t)(w >> 16), cc = (uint8_t)(w >> 24);
+        const vm_opinfo *oi = op < OP__COUNT ? &VM_OPINFO[op] : NULL;
+        if (a >= nr) return 0;
+        if (oi && oi->ops >= AXB_OPS_RA_RB && oi->ops <= AXB_OPS_RA_RB_RC) {
+            if (b >= nr) return 0;
+            if (oi->ops == AXB_OPS_RA_RB_RC && cc >= nr) return 0;
+        }
+    }
     return 1;
 }
 
@@ -597,6 +744,11 @@ static int run_cell_prepare(vm *V, uint32_t ci, const vval *args,
               "reassemble from verified source; nregs may not exceed 256");
         return 0;
     }
+    /* Wave 5: one O(nc) scan per frame entry (not per instruction).
+     * A cell called in a tight loop pays it per call; it is a handful
+     * of loads/compares per instruction against the frame setup that
+     * already copies the argument window. */
+    frame->regs_ok = vm_cell_regs_valid(c, nr);
     if (V->manifest) {
         const axb_manifest *manifest = &V->manifest[ci];
         if (argc != manifest->nparams) {
@@ -644,6 +796,72 @@ static int run_cell_prepare(vm *V, uint32_t ci, const vval *args,
         }
     }
     return 1;
+}
+
+/* Wave 3 — project-and-compare for the trace diff: two projected values
+ * are the same only when every projected field matches and the string
+ * bytes match BY CONTENT. Pointer equality is never consulted: two runs
+ * of one cell must agree even when the allocator hands out different
+ * addresses. /AXI-INV-030/ */
+static int trace_reg_same(const axi_trace_reg *a, const axi_trace_reg *b) {
+    const char *s;
+    uint32_t i;
+    if (a->kind != b->kind || a->aux != b->aux || a->pay_kind != b->pay_kind
+            || a->bits != b->bits || a->slen != b->slen)
+        return 0;
+    if (a->slen == 0) return 1;
+    if (a->s && b->s) return memcmp(a->s, b->s, a->slen) == 0;
+    if (!a->s && !b->s) return 1;
+    /* One side has no bytes: equal only when the other side is all zero
+     * (the trace canonicalises a null string pointer to zero bytes). */
+    s = a->s ? a->s : b->s;
+    for (i = 0; i < a->slen; i++)
+        if (s[i] != 0) return 0;
+    return 1;
+}
+
+/* The dispatch loop must stay small even when tracing is on: the old
+ * inline trace block cost the untraced run ~15% (code layout in the
+ * loop), so the cold trace path lives in its own function. The
+ * attribute is GCC/Clang-only and skipped under __bear__; without it
+ * the function still works, only the layout benefit is lost. */
+#if defined(__GNUC__) && !defined(__bear__)
+#define AXI_TRACE_NOINLINE __attribute__((noinline))
+#else
+#define AXI_TRACE_NOINLINE
+#endif
+
+AXI_TRACE_NOINLINE
+static int vm_trace_step(vm *V, uint32_t ci, uint32_t pc, uint8_t op,
+                         vval *reg, uint32_t nr, axi_trace_reg *tr_prev,
+                         int *tr_prev_valid) {
+    uint8_t cidx[AXB_MAX_REGS];
+    axi_trace_reg cval[AXB_MAX_REGS];
+    uint32_t nchanged = 0;
+    int full = !*tr_prev_valid;
+    for (uint32_t i = 0; i < nr; i++) {
+        axi_trace_reg cur;
+        cur.kind = reg[i].kind;
+        cur.aux = reg[i].aux;
+        cur.pay_kind = reg[i].pay_kind;
+        cur.bits = reg[i].bits;
+        cur.s = reg[i].s;
+        cur.slen = reg[i].slen;
+        if (full || !trace_reg_same(&tr_prev[i], &cur)) {
+            cidx[nchanged] = (uint8_t)i;
+            cval[nchanged] = cur;
+            tr_prev[i] = cur;
+            nchanged++;
+        }
+    }
+    /* Dual mode (replay of a pre-v2 episode) also needs the full
+     * window for the legacy chain; tr_prev holds it after the
+     * diff above. */
+    axi_trace_step(V->tr, ci, pc, op, V->fuel_used, nr, full,
+                   nchanged, cidx, cval,
+                   V->tr->dual ? tr_prev : NULL);
+    *tr_prev_valid = 1;
+    return !V->tr->oom;
 }
 
 static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
@@ -772,13 +990,13 @@ static void vm_mem_failure_set(axi_mem_account *account,
 }
 
 static int vm_builtin_scratch_reserve(vm *V, const axb_cell *cell, uint32_t pc,
-                                      const char *name, size_t *bytes,
+                                      const axi_builtin_info *bi, size_t *bytes,
                                       int *reserved)
 {
     const char *message = "memory quota exhausted before builtin scratch use";
     *bytes = 0;
     *reserved = 0;
-    if (axi_builtin_scratch_bytes(name, strlen(name), bytes) != 0) {
+    if (axi_builtin_scratch_bytes_info(bi, bytes) != 0) {
         vm_mem_failure_set(V->mem_account, AXI_MEM_SIZE_OVERFLOW, (size_t)-1);
         message = "builtin scratch accounting size overflowed";
         goto refused;
@@ -852,7 +1070,65 @@ static int run_cell(vm *V, uint32_t ci, vval *args, uint8_t argc,
                                 parent_ceiling);
 }
 
-static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
+/* Wave 5 — dispatch loop.
+ *
+ * (a) Computed-goto dispatch. The opcode bodies are labels; the loop
+ *     head jumps through a table of label addresses on GCC/Clang, and
+ *     through a switch that jumps to the same labels elsewhere
+ *     (AXI_VM_NO_COMPUTED_GOTO forces the switch, for A/B measurement
+ *     and for compilers without labels-as-values). One copy of each
+ *     body either way.
+ * (b) Batched fuel. Fast batches of VM_FUEL_BATCH instructions bank
+ *     their cost in V->fuel_pending instead of storing V->fuel_used
+ *     per instruction. A batch only starts while the remaining fuel
+ *     exceeds VM_FUEL_BATCH * (largest opcode cost) — computed from
+ *     the table, never assumed — so no instruction inside it can
+ *     exhaust the budget; the batch settles at its end and the loop
+ *     falls back to exact per-instruction charging near the ceiling.
+ *     Fuel only decreases within a frame, so it never switches back.
+ *     The exact branch keeps the W18/INV-033 rule verbatim: the charge
+ *     is checked before it is applied (subtraction, no wrap), and the
+ *     trapping op is neither run nor charged. Every exit of the inner
+ *     loop settles the bank through the wrapper below, so a trap that
+ *     fires mid-batch still reports the exact fuel_used.
+ * (c) Register pre-validation. run_cell_prepare proved (frame->regs_ok)
+ *     that every instruction passes the old per-instruction check, so
+ *     the loop skips it; otherwise the exact check stays.
+ *
+ * Trace (Wave 3) still records every step at the top of the loop, with
+ * the bank settled first so the recorded fuel delta is the charged
+ * fuel. Determinism, seals, replay and the AXI-R008 verdict text are
+ * unchanged.
+ */
+#if !defined(AXI_VM_NO_COMPUTED_GOTO) && (defined(__GNUC__) || defined(__clang__)) && !defined(__bear__)
+#define AXI_VM_COMPUTED_GOTO 1
+#else
+#define AXI_VM_COMPUTED_GOTO 0
+#endif
+
+/* Instructions per fast fuel batch; see the header comment above. */
+#define VM_FUEL_BATCH 64u
+
+#define VM_NEXT do { pc++; goto dispatch; } while (0)
+
+/* Settle the banked fuel into the shared ledger. Only called where the
+ * invariant V->fuel_used + V->fuel_pending <= frame_ceiling holds (see
+ * the vm struct comment): at batch ends, before fuel-observing calls,
+ * before the trace step, and on every exit via the wrapper below. */
+#define VM_FUEL_FLUSH() do { \
+    V->fuel_used += V->fuel_pending; V->fuel_pending = 0; } while (0)
+
+/* Recompute the fuel mode from the settled ledger. Called after every
+ * flush that can change V->fuel_used. */
+#define VM_FUEL_RESYNC() do { \
+    if (V->fuel_used > frame_ceiling) { fuel_exact = 1; fuel_batch_left = 0; } \
+    else if (frame_ceiling - V->fuel_used \
+             > (uint64_t)VM_FUEL_BATCH * fuel_max_cost) { \
+        fuel_exact = 0; fuel_batch_left = VM_FUEL_BATCH; \
+    } else { fuel_exact = 1; fuel_batch_left = 0; } \
+} while (0)
+
+static int run_cell_execute_inner(vm *V, uint32_t ci, vval *reg, vval *ret,
                             uint32_t depth, size_t reg_offset,
                             const vm_frame *frame)
 {
@@ -860,52 +1136,91 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
     uint64_t frame_ceiling = frame->frame_ceiling;
     int local_fuel_limit = frame->local_fuel_limit;
     uint32_t nr = frame->nregs;
+    /* Wave 3 — the trace records only registers that changed since the
+     * previous recorded step in THIS frame (a call frame starts with
+     * fresh registers, so its first step is always a full window).
+     * The projection is compared by content, never by pointer, so the
+     * witness never depends on host addresses. /AXI-INV-030/ The array
+     * is a single slot when tracing is off; it is never touched then. */
+    axi_trace_reg tr_prev[V->tr ? nr : 1];
+    int tr_prev_valid = 0;
 
     uint32_t pc = 0;
-    for (;;) {
-        if (pc >= c->nc) {
-            vtrap(V, c, pc, "AXI-R001", "control fell off the end of the cell",
-                  "every path must ret");
-            return 0;
+    uint32_t w;
+    uint8_t op, a, b, cc;
+    uint16_t bc16;
+    const vm_opinfo *oi;
+    uint64_t cost;
+    uint64_t fuel_max_cost = 1;
+    uint32_t fuel_batch_left = 0;
+    int fuel_exact = 0;
+#if AXI_VM_COMPUTED_GOTO
+    static const void *const dispatch_table[OP__COUNT] = {
+#define X(up, nm, operands, fcost, doc) [OP_##up] = &&L_OP_##up,
+        AXB_OPCODES(X)
+#undef X
+    };
+#endif
+    for (uint32_t i = 0; i < OP__COUNT; i++)
+        if (VM_OPINFO[i].fuel > fuel_max_cost)
+            fuel_max_cost = VM_OPINFO[i].fuel;
+    /* V->fuel_pending is 0 on entry: the caller flushed its bank before
+     * any nested call, and top-level invocations start with a zeroed vm. */
+    VM_FUEL_RESYNC();
+dispatch:
+    if (pc >= c->nc) {
+        vtrap(V, c, pc, "AXI-R001", "control fell off the end of the cell",
+              "every path must ret");
+        return 0;
+    }
+    w = c->code[pc];
+    op = (uint8_t)w; a = (uint8_t)(w >> 8);
+    b = (uint8_t)(w >> 16); cc = (uint8_t)(w >> 24);
+    bc16 = (uint16_t)(b << 8 | cc);
+    oi = op < OP__COUNT ? &VM_OPINFO[op] : NULL;
+    cost = oi ? oi->fuel : 1;
+    /* W18 — fuel first, and a cell never spends what it does not have.
+     * In exact mode the charge is checked BEFORE it is applied
+     * (cost > remaining, written as a subtraction so no u64 can wrap):
+     * the ledger is therefore never above the ceiling, not even for the
+     * instant of the fatal op, and `--fuel-report` cannot print a number
+     * the budget never authorised. The trapping op does NOT run and is
+     * NOT charged — charging for work not done was a ledger that lied in
+     * the one direction a ledger must never lie. /AXI-INV-033/
+     * In fast-batch mode the same op is charged into the bank; the batch
+     * started with more fuel left than it can ever spend, so the check
+     * cannot fire inside it — it runs at the batch end, in the resync. */
+    if (!fuel_exact) {
+        V->fuel_pending += cost;
+        if (--fuel_batch_left == 0) {
+            VM_FUEL_FLUSH();
+            VM_FUEL_RESYNC();
         }
-        uint32_t w = c->code[pc];
-        uint8_t op = (uint8_t)w, a = (uint8_t)(w >> 8),
-                b = (uint8_t)(w >> 16), cc = (uint8_t)(w >> 24);
-        uint16_t bc16 = (uint16_t)(b << 8 | cc);
-        const vm_opinfo *oi = op < OP__COUNT ? &VM_OPINFO[op] : NULL;
-        {   /* W18 — fuel first, and a cell never spends what it does not have.
-             * The charge is checked BEFORE it is applied (cost > remaining,
-             * written as a subtraction so no u64 can wrap): the ledger is
-             * therefore never above the ceiling, not even for the instant of
-             * the fatal op, and `--fuel-report` cannot print a number the
-             * budget never authorised. The trapping op does NOT run and is NOT
-             * charged — charging for work not done was a ledger that lied in
-             * the one direction a ledger must never lie. /AXI-INV-033/ */
-            uint64_t cost = oi ? oi->fuel : 1;
-            if (V->fuel_used > frame_ceiling
-                    || cost > frame_ceiling - V->fuel_used) {
-                char msg[AXI_DIAG_MSG], fix[AXI_DIAG_MSG];
-                snprintf(msg, sizeof msg,
-                         "fuel exhausted: spent %llu of %llu, next op needs %llu",
-                         (unsigned long long)V->fuel_used,
-                          (unsigned long long)frame_ceiling,
-                          (unsigned long long)cost);
-                if (V->manifest && local_fuel_limit)
-                    snprintf(fix, sizeof fix,
-                             "contract fuel_max is a hard frame ceiling; make the cell cheaper or revise its source contract");
-                else if (V->manifest)
-                    snprintf(fix, sizeof fix,
-                             "an operator or caller ceiling is tighter; raise that outer budget or make the cell cheaper");
-                else
-                    snprintf(fix, sizeof fix,
-                             "exhaustion is a verdict, not an error: --fuel %llu is the smallest budget that reaches this op, or make the cell cheaper",
-                             (unsigned long long)(V->fuel_used + cost));
-                vtrap(V, c, pc, "AXI-R008", msg, fix);
-                V->trapped = 2;
-                return 0;
-            }
-            V->fuel_used += cost;
-        }
+    } else if (V->fuel_used > frame_ceiling
+               || cost > frame_ceiling - V->fuel_used) {
+        char msg[AXI_DIAG_MSG], fix[AXI_DIAG_MSG];
+        snprintf(msg, sizeof msg,
+                 "fuel exhausted: spent %llu of %llu, next op needs %llu",
+                 (unsigned long long)V->fuel_used,
+                 (unsigned long long)frame_ceiling,
+                 (unsigned long long)cost);
+        if (V->manifest && local_fuel_limit)
+            snprintf(fix, sizeof fix,
+                     "contract fuel_max is a hard frame ceiling; make the cell cheaper or revise its source contract");
+        else if (V->manifest)
+            snprintf(fix, sizeof fix,
+                     "an operator or caller ceiling is tighter; raise that outer budget or make the cell cheaper");
+        else
+            snprintf(fix, sizeof fix,
+                     "exhaustion is a verdict, not an error: --fuel %llu is the smallest budget that reaches this op, or make the cell cheaper",
+                     (unsigned long long)(V->fuel_used + cost));
+        vtrap(V, c, pc, "AXI-R008", msg, fix);
+        V->trapped = 2;
+        return 0;
+    } else {
+        V->fuel_used += cost;
+    }
+    if (!frame->regs_ok) {
         if (a >= nr || (oi && oi->ops >= AXB_OPS_RA_RB
                         && oi->ops <= AXB_OPS_RA_RB_RC
                         && (b >= nr || (oi->ops == AXB_OPS_RA_RB_RC && cc >= nr)))) {
@@ -913,82 +1228,103 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                   "the assembler trusts nregs=; raise it or fix the code");
             return 0;
         }
-        /* W17 — one link per instruction, taken at the TOP of the loop so no
-         * instruction can escape it: jmp and a taken jf `continue`, and a
-         * witness placed after the switch would miss exactly the branches
-         * that decide the history. The record carries the whole live register
-         * window, so the pre-state of step n+1 IS the post-state of step n:
-         * every state transition is witnessed, with `ret`'s own record
-         * carrying the returned value. /AXI-INV-029/ */
-        if (V->tr) {
-            axi_trace_step_begin(V->tr, ci, pc, op, V->fuel_used, nr);
-            for (uint32_t i = 0; i < nr; i++)
-                axi_trace_val(V->tr, reg[i].kind, reg[i].aux, reg[i].pay_kind,
-                              reg[i].bits, reg[i].s, reg[i].slen);
-            axi_trace_step_end(V->tr);
+    }
+    /* W17 — one record per instruction, taken at the TOP of the loop so
+     * no instruction can escape it: jmp and a taken jf `continue`, and
+     * a witness placed after the switch would miss exactly the branches
+     * that decide the history. Since Wave 3 the record is a diff
+     * against the previous recorded step in this frame — the pre-state
+     * of step n+1 is still the post-state of step n — accumulated
+     * into a batch that links every 1024 steps, with `ret`'s own
+     * record carrying the returned value. /AXI-INV-029/ The diff
+     * itself lives in vm_trace_step, out of line, so the loop stays
+     * small when tracing is off. The bank is settled first: the trace
+     * records the fuel charged for this step. */
+    if (V->tr) {
+        VM_FUEL_FLUSH();
+        VM_FUEL_RESYNC();
+        if (!vm_trace_step(V, ci, pc, op, reg, nr, tr_prev,
+                           &tr_prev_valid)) {
             /* INV-309 / AXI-INV-096: evidence allocation fails before the
              * opcode, especially before OP_EFF can touch the world. */
-            if (V->tr->oom) {
-                vtrap(V, c, pc, "AXI-R017", "trace step cannot be recorded",
-                      "rerun with enough host memory to preserve evidence");
-                return 0;
-            }
+            vtrap(V, c, pc, "AXI-R017", "trace step cannot be recorded",
+                  "rerun with enough host memory to preserve evidence");
+            return 0;
         }
-        switch (op) {
-        case OP_NOP: break;
-        case OP_LDK: {
+    }
+#if AXI_VM_COMPUTED_GOTO
+    if (op >= OP__COUNT) goto L_OP_DEFAULT;
+    goto *dispatch_table[op];
+#else
+    switch (op) {
+#define X(up, nm, operands, fcost, doc) case OP_##up: goto L_OP_##up;
+        AXB_OPCODES(X)
+#undef X
+    default: goto L_OP_DEFAULT;
+    }
+#endif
+        L_OP_NOP: VM_NEXT;
+        L_OP_LDK: {
             if (bc16 >= c->nk) {
                 vtrap(V, c, pc, "AXI-R002", "const index out of range",
                       "reassemble from .axs; do not edit binaries");
                 return 0;
             }
             const axb_konst *k = &c->k[bc16];
-            vval v = VUNIT();
+            /* Wave 6: publish straight into the destination register —
+             * no VUNIT local and no whole-struct copy. */
+            vval_zero_hot(&reg[a]);
             switch (k->tag) {
-            case AXB_KU64: v.kind = VK_U64; v.bits = k->u; break;
-            case AXB_KI64: v.kind = VK_I64; v.bits = k->u; break;
+            case AXB_KU64: reg[a].kind = VK_U64; reg[a].bits = k->u; break;
+            case AXB_KI64: reg[a].kind = VK_I64; reg[a].bits = k->u; break;
             case AXB_KF64:
-                v.kind = VK_F64;
-                v.bits = canonical_f64_bits(k->u);
+                reg[a].kind = VK_F64;
+                reg[a].bits = canonical_f64_bits(k->u);
                 break;
-            case AXB_KSTR: v.kind = VK_STR; v.s = k->s; v.slen = k->slen; break;
+            case AXB_KSTR: reg[a].kind = VK_STR; reg[a].s = k->s; reg[a].slen = k->slen; break;
             case AXB_KERR:
-                v.kind = VK_ERR; v.atom = k->s; v.atom_len = k->slen;
+                reg[a].kind = VK_ERR; reg[a].atom = k->s; reg[a].atom_len = k->slen;
                 break;
             }
-            reg[a] = v;
-            break;
+            VM_NEXT;
         }
-        case OP_MOV: reg[a] = reg[b]; break;
-        case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
+        L_OP_MOV: reg[a] = reg[b]; VM_NEXT;
+        L_OP_ADD: L_OP_SUB: L_OP_MUL: L_OP_DIV: L_OP_MOD:
             if (!arith(V, c, pc, op, &reg[b], &reg[cc], &reg[a])) return 0;
-            break;
-        case OP_EQ: {
+            VM_NEXT;
+        L_OP_EQ: {
             int eq = value_equal(&reg[b], &reg[cc]);
-            reg[a] = VUNIT(); reg[a].kind = VK_BOOL; reg[a].bits = (uint64_t)eq;
-            break;
+            vval_set_scalar(&reg[a], VK_BOOL, (uint64_t)eq);
+            VM_NEXT;
         }
-        case OP_LT: if (!vcmp_lt(V, c, pc, &reg[b], &reg[cc], 0, &reg[a])) return 0; break;
-        case OP_LE: if (!vcmp_lt(V, c, pc, &reg[b], &reg[cc], 1, &reg[a])) return 0; break;
-        case OP_NOT:
+        L_OP_LT: if (!vcmp_lt(V, c, pc, &reg[b], &reg[cc], 0, &reg[a])) return 0; VM_NEXT;
+        L_OP_LE: if (!vcmp_lt(V, c, pc, &reg[b], &reg[cc], 1, &reg[a])) return 0; VM_NEXT;
+        L_OP_NOT:
             if (reg[b].kind != VK_BOOL) {
                 vtrap(V, c, pc, "AXI-R004", "not needs a bool",
                       "truthiness does not exist here (G5)");
                 return 0;
             }
             reg[a] = reg[b]; reg[a].bits = !reg[b].bits;
-            break;
-        case OP_JMP: pc = (uint32_t)((int32_t)pc + (int16_t)bc16); continue;
-        case OP_JF:
+            VM_NEXT;
+        L_OP_JMP: pc = (uint32_t)((int32_t)pc + (int16_t)bc16); goto dispatch;
+        L_OP_JF:
             if (reg[a].kind != VK_BOOL) {
                 vtrap(V, c, pc, "AXI-R004", "jf needs a bool",
                       "truthiness does not exist here (G5)");
                 return 0;
             }
-            if (!reg[a].bits) { pc = (uint32_t)((int32_t)pc + (int16_t)bc16); continue; }
-            break;
-        case OP_UMAKE: {
-            vval result;
+            if (!reg[a].bits) { pc = (uint32_t)((int32_t)pc + (int16_t)bc16); goto dispatch; }
+            VM_NEXT;
+        L_OP_UMAKE: {
+            /* Wave 6: snapshot the inputs, then publish straight into
+             * the destination register — the destination may alias the
+             * tag or the payload register, and there is no whole-struct
+             * copy through a temporary. */
+            uint8_t tag, pay_kind;
+            uint64_t pay_bits;
+            const char *pay_s, *pay_atom;
+            uint32_t pay_slen, pay_atom_len;
             if (reg[b].kind != VK_U64) {
                 vtrap(V, c, pc, "AXI-R004", "union tag must be u64",
                       "umake rDST rTAG rPAYLOAD");
@@ -1011,18 +1347,25 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                       "payloads are unit/u64/i64/f64/bool/str; nested unions do not exist");
                 return 0;
             }
-            result = VUNIT(); result.kind = VK_UNION;
-            result.aux  = (uint8_t)reg[b].bits;
-            result.pay_kind = reg[cc].kind;
-            result.bits = reg[cc].bits;
-            result.s    = reg[cc].s;
-            result.slen = reg[cc].slen;
-            result.atom = reg[cc].atom;
-            result.atom_len = reg[cc].atom_len;
-            reg[a] = result;
-            break;
+            tag = (uint8_t)reg[b].bits;
+            pay_kind = reg[cc].kind;
+            pay_bits = reg[cc].bits;
+            pay_s = reg[cc].s;
+            pay_slen = reg[cc].slen;
+            pay_atom = reg[cc].atom;
+            pay_atom_len = reg[cc].atom_len;
+            vval_zero_hot(&reg[a]);
+            reg[a].kind = VK_UNION;
+            reg[a].aux  = tag;
+            reg[a].pay_kind = pay_kind;
+            reg[a].bits = pay_bits;
+            reg[a].s    = pay_s;
+            reg[a].slen = pay_slen;
+            reg[a].atom = pay_atom;
+            reg[a].atom_len = pay_atom_len;
+            VM_NEXT;
         }
-        case OP_UTAG: {
+        L_OP_UTAG: {
             uint8_t tag;
             if (reg[b].kind != VK_UNION) {
                 vtrap(V, c, pc, "AXI-R004", "utag needs a union",
@@ -1030,19 +1373,19 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                 return 0;
             }
             tag = reg[b].aux;
-            reg[a] = VUNIT(); reg[a].kind = VK_U64; reg[a].bits = tag;
-            break;
+            vval_set_scalar(&reg[a], VK_U64, tag);
+            VM_NEXT;
         }
-        case OP_UPAY:
+        L_OP_UPAY:
             if (reg[b].kind != VK_UNION) {
                 vtrap(V, c, pc, "AXI-R004", "upay needs a union",
                       "only unions carry a payload");
                 return 0;
             }
             /* INV-322 / AXI-INV-104: value AND kind come back bit-exact. */
-            reg[a] = union_payload(&reg[b]);
-            break;
-        case OP_UCHK:
+            union_payload_into(&reg[b], &reg[a]);
+            VM_NEXT;
+        L_OP_UCHK:
             /* W13 — the `?` in one deterministic step: tag 0 (ok/some)
              * unwraps the payload into ra; any other tag returns the
              * union AS the cell's result (propagation, not exception). */
@@ -1055,9 +1398,9 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                 if (!contract_return_ok(V, c, pc, &reg[b])) return 0;
                 *ret = reg[b]; return 1;
             }
-            reg[a] = union_payload(&reg[b]);
-            break;
-        case OP_CALL: {
+            union_payload_into(&reg[b], &reg[a]);
+            VM_NEXT;
+        L_OP_CALL: {
             if (b >= V->m->n) {
                 vtrap(V, c, pc, "AXI-R002", "call to a cell index out of range",
                       "reassemble from .axs; do not edit binaries");
@@ -1069,6 +1412,10 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                 return 0;
             }
             vval out;
+            /* Wave 5 — the nested frame reads V->fuel_used (its
+             * contract ceiling is computed from it), so settle
+             * this frame's bank before the call. */
+            VM_FUEL_FLUSH();
             if (V->mem_account) {
                 if ((size_t)a > (size_t)-1 - reg_offset)
                     return vm_reg_slab_refuse(V, c, AXI_MEM_SIZE_OVERFLOW,
@@ -1081,13 +1428,16 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                                  frame_ceiling)) {
                 return 0;
             }
+            /* Wave 5 — the callee may have spent fuel; recompute
+             * the batch before the next instruction. */
+            VM_FUEL_RESYNC();
             reg[a] = out;
-            break;
+            VM_NEXT;
         }
-        case OP_RET:
+        L_OP_RET:
             if (!contract_return_ok(V, c, pc, &reg[a])) return 0;
             *ret = reg[a]; return 1;
-        case OP_EFF: {
+        L_OP_EFF: {
             axi_resource_vector resource_reserved = {0};
             axi_resource_vector resource_actual = {0};
             axi_resource_result resource_result = AXI_RESOURCE_OK;
@@ -1191,7 +1541,12 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                 .account        = V->mem_account,
                 .resources      = V->resources,
             };
+            /* Wave 5 — the host effect reads *fuel_used (replay
+             * burns the child's fuel against this budget) and may
+             * add to it, so settle before and resync after. */
+            VM_FUEL_FLUSH();
             long        wrote = he->fn(&hectx, pay, plen);
+            VM_FUEL_RESYNC();
             if (V->resources) {
                 resource_actual.calls = 1;
                 resource_actual.input_bytes = (uint64_t)plen;
@@ -1256,7 +1611,7 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                       "treat the action as committed and repair the evidence sink");
                 return 0;
             }
-            reg[a] = VUNIT();
+            vval_zero_hot(&reg[a]);
             if (hectx.has_result) {
                 reg[a].kind = VK_STR;
                 reg[a].s    = hectx.result;
@@ -1265,9 +1620,9 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                 reg[a].kind = VK_U64;
                 reg[a].bits = (uint64_t)wrote;   /* bytes that crossed the door */
             }
-            break;
+            VM_NEXT;
         }
-        case OP_BUILTIN: {
+        L_OP_BUILTIN: {
             /* M3: policy builtins are the guarded interface to host services.
              * Like EFF, the module must declare the builtin and (for impure
              * builtins) the operator must grant the matching capability. */
@@ -1295,7 +1650,7 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                       "raise nregs or pass fewer arguments");
                 return 0;
             }
-            if (strncmp(bname, "json.", 5) == 0
+            if (axi_builtin_needs_json_scratch(bi)
                     && !vm_json_scratch_reserve(V, c, pc)) return 0;
             axi_vval bargs[4], bout;
             memset(&bout, 0, sizeof bout);
@@ -1312,15 +1667,21 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                     return 0;
                 }
             }
-            if (!vm_builtin_scratch_reserve(V, c, pc, bname,
+            if (!vm_builtin_scratch_reserve(V, c, pc, bi,
                                             &builtin_scratch,
                                             &builtin_scratch_reserved))
                 return 0;
-            builtin_rc = axi_builtin_exec(bname, bargs, bi->arity, &bout,
+            /* Wave 2: dispatch by the index already resolved above — no
+             * second lookup, no strlen, no strcmp chain per call.
+             * Wave 4: JSON builtins validate through V's per-invocation
+             * cache, so a document read twice in one invocation parses
+             * once; every other builtin ignores the cache. */
+            builtin_rc = axi_builtin_exec_info_cached(bi, bargs, bi->arity, &bout,
                                           &errmsg, V->json_scratch
                                               ? V->json_scratch + V->json_used : NULL,
                                           V->json_scratch
-                                              ? AXI_JSON_SCRATCH_SIZE - V->json_used : 0);
+                                              ? AXI_JSON_SCRATCH_SIZE - V->json_used : 0,
+                                          &V->json_cache);
             if (!vm_builtin_scratch_release(V, c, pc, builtin_scratch,
                                             builtin_scratch_reserved))
                 return 0;
@@ -1346,19 +1707,34 @@ static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
                       "return a closed axi_vkind with valid borrowed bytes");
                 return 0;
             }
-            break;
+            VM_NEXT;
         }
-        case OP_HALT:
+        L_OP_HALT:
             vtrap(V, c, pc, "AXI-R001", "halt reached",
                   "halt marks a path the compiler proved dead");
             return 0;
-        default:
+        L_OP_DEFAULT:
             vtrap(V, c, pc, "AXI-R000", "opcode not in the table",
                   "the opcode table in axi_bc.h is the whole truth");
             return 0;
-        }
-        pc++;
-    }
+}
+
+static int run_cell_execute(vm *V, uint32_t ci, vval *reg, vval *ret,
+                            uint32_t depth, size_t reg_offset,
+                            const vm_frame *frame)
+{
+    /* Wave 5 — settle the banked fuel on every exit. The inner loop
+     * returns through here on success (RET), on every trap, and on
+     * early returns (UCHK propagation); the reported fuel_used is
+     * therefore exact even when a trap fires mid-batch. A nested frame
+     * settles its own bank through the same wrapper before the caller
+     * resumes, and the caller flushed its bank before the call, so
+     * V->fuel_pending here is this frame's bank alone. */
+    int ok = run_cell_execute_inner(V, ci, reg, ret, depth, reg_offset,
+                                    frame);
+    V->fuel_used += V->fuel_pending;
+    V->fuel_pending = 0;
+    return ok;
 }
 
 static int decode_root_hex(const char *s, uint8_t out[32])
@@ -1508,7 +1884,7 @@ static int run_contract_cell_diag_for_invocation(
         return 0;
     }
     if (trace && mem_account) {
-        size_t max_string = 0, per_value, scratch;
+        size_t max_string = 0;
         uint32_t max_regs = 0;
         for (uint32_t i = 0; i < m->body.n; i++) {
             const axb_cell *cell = &m->body.cells[i];
@@ -1529,7 +1905,9 @@ static int run_contract_cell_diag_for_invocation(
                     && args[i].slen > max_string)
                 max_string = args[i].slen;
         /* INV-505 / AXI-INV-155: one conservative reservation precedes the
-         * first opcode; sealed trace scratch can never allocate in dispatch. */
+         * first opcode; sealed trace scratch can never allocate in dispatch.
+         * Wave 3: the trace reserves a batch buffer plus a register shadow
+         * from the same bounds (widest window, longest string). */
         if (max_string > (size_t)-1 - 15u
                 || max_regs > ((size_t)-1 - 21u) / (15u + max_string)) {
             (void)axi_mem_alloc(mem_account, (size_t)-1);
@@ -1537,9 +1915,7 @@ static int run_contract_cell_diag_for_invocation(
                         "reduce the admitted register or string bounds");
             return 0;
         }
-        per_value = 15u + max_string;
-        scratch = 21u + (size_t)max_regs * per_value;
-        if (!axi_trace_prepare(trace, scratch)) {
+        if (!axi_trace_prepare(trace, max_regs, max_string)) {
             vm_api_diag(diags, "AXI-R012",
                         "memory quota exhausted before trace execution",
                         "raise the invocation limit or disable trace evidence");
@@ -2607,7 +2983,7 @@ static int cli_contract_replay_invocation(
     return 1;
 }
 
-static int cli_contract_trace_print(const axi_trace *trace)
+static int cli_contract_trace_print(axi_trace *trace)
 {
     char hex[65];
     if (!trace || trace->oom || trace->steps == 0) {
@@ -3185,6 +3561,10 @@ int cmd_replay_contract_trusted(const char *replay_path, const char *path,
     if (options.trace || terminal_has_trace) {
         axi_trace_init_accounted(&fixed.trace, fixed.model.body.root, &account);
         trace_ready = 1;
+        /* Wave 3: an episode sealed before batched tracing carries a v1
+         * tip. Maintain the legacy chain alongside the v2 chain so such
+         * an episode still verifies; either tip matching accepts it. */
+        if (terminal_has_trace) axi_trace_set_dual(&fixed.trace);
     }
     ok = cli_contract_invocation_run_accounted(
         run, ci, fixed.args, (uint8_t)options.npositionals, &fixed.output,
@@ -3206,8 +3586,10 @@ int cmd_replay_contract_trusted(const char *replay_path, const char *path,
             || fuel != fixed.episode.terminal.total_fuel
             || (terminal_has_trace
                 && (!trace_ready || fixed.trace.oom
-                    || memcmp(fixed.trace.h,
-                              fixed.episode.terminal.trace_root, 32) != 0))
+                    || (memcmp(fixed.trace.h,
+                               fixed.episode.terminal.trace_root, 32) != 0
+                        && memcmp(fixed.trace.h1,
+                                  fixed.episode.terminal.trace_root, 32) != 0)))
             || memcmp(fixed.ledger.tip, fixed.episode.terminal.ledger_tip,
                       32) != 0
             || memcmp(fixed.journal.tip, fixed.episode.terminal.journal_tip,

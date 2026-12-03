@@ -4,6 +4,7 @@
 #include "axi_mem_account.h"
 #include "axi_alloc.h"
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +77,7 @@ static void initialize(axi_mem_account *account, size_t limit,
     account->live = 0;
     account->peak = 0;
     account->fixed = 0;
+    account->allocated = 0;
     account->failure = AXI_MEM_FAILURE_NONE;
     account->failed_request = 0;
     account->denied_failure = AXI_MEM_FAILURE_NONE;
@@ -83,6 +85,7 @@ static void initialize(axi_mem_account *account, size_t limit,
     account->host = *host;
     account->active = NULL;
     account->active_count = 0;
+    memset(account->recently_freed, 0, sizeof account->recently_freed);
     account->reservation_context = NULL;
     account->reserve_external = NULL;
     account->release_external = NULL;
@@ -136,8 +139,129 @@ static int header_valid(const struct axi_mem_allocation_header *header,
         && header->charged == expected;
 }
 
-static int account_valid(const axi_mem_account *account, const void *ptr,
-                          struct axi_mem_allocation_header **found)
+/* Recently freed headers, direct-mapped by address. A freed block is
+ * back with the host, so reading its header to validate it would be a
+ * use-after-free (ASan reports the read, and a block reused by the host
+ * could even pass header_valid by chance). A free/realloc of an address
+ * recorded here is therefore refused without dereferencing the header.
+ * The cache is direct-mapped with one pointer compare per validation,
+ * so it costs nothing measurable on the alloc/free path; it is a
+ * mitigation, not a guarantee: a freed header evicted from its slot by
+ * another freed header, a header freed through a different account, or
+ * a forged pointer into unmapped memory still reaches header_valid and
+ * is dereferenced, exactly the residual Wave 1 documented for forged
+ * pointers. The cache can never wrongly refuse a live allocation: an
+ * alloc clears the slot its new header lands in (freed_clear), so a
+ * reused address stops looking freed the moment it is live again. */
+static unsigned freed_slot(const void *header)
+{
+    return (unsigned)(((uintptr_t)header >> 4)
+                      & (AXI_MEM_FREED_SLOTS - 1));
+}
+
+static void freed_record(axi_mem_account *account,
+                         struct axi_mem_allocation_header *header)
+{
+    account->recently_freed[freed_slot(header)] = header;
+}
+
+static void freed_clear(axi_mem_account *account,
+                        struct axi_mem_allocation_header *header)
+{
+    unsigned slot = freed_slot(header);
+    if (account->recently_freed[slot] == header)
+        account->recently_freed[slot] = NULL;
+}
+
+/* The payload of a live allocation always starts one header past a header,
+ * so it is aligned to the header alignment. Probing the header of an
+ * arbitrary pointer is only safe after these two cheap rejections: a
+ * pointer below the header size cannot own a header, and a misaligned
+ * pointer cannot be a payload (this rejects the `(void *)1` and `ptr + 1`
+ * cases without dereferencing them). A forged but aligned pointer into
+ * mapped memory still fails header_valid below; a pointer into unmapped
+ * memory is outside what this allocator can reject without a scan, as
+ * before in axi_compile_free. */
+#ifndef AXI_MEM_PARANOID
+struct axi_mem_align_probe {
+    char first;
+    axi_mem_max_align aligned;
+};
+
+static int candidate_header(const axi_mem_account *account, const void *ptr,
+                            struct axi_mem_allocation_header **header)
+{
+    uintptr_t address;
+    if (!ptr) return 0;
+    address = (uintptr_t)ptr;
+    if (address < sizeof(struct axi_mem_allocation_header)) return 0;
+    if (address % offsetof(struct axi_mem_align_probe, aligned) != 0)
+        return 0;
+    *header = (struct axi_mem_allocation_header *)
+        ((const char *)ptr - sizeof(struct axi_mem_allocation_header));
+    /* Refuse a recently freed header without reading it (see above). */
+    if (account->recently_freed[freed_slot(*header)] == *header) return 0;
+    return 1;
+}
+#endif /* AXI_MEM_PARANOID */
+
+/* O(1) account invariants. live/peak/active_count/allocated are all kept
+ * incremental by every mutator, so these checks replace the old
+ * re-derivation of the live total from the list:
+ *   live == fixed + allocated (allocated sums charged over live headers)
+ *   live <= peak, live <= limit, fixed <= live
+ *   active_count <= allocated / header_bytes (each header charges >= itself)
+ *   active == NULL iff active_count == 0
+ * A tampered `fixed` (the old total-check case) still fails here because
+ * live no longer equals fixed + allocated. */
+static int account_invariants_ok(const axi_mem_account *account)
+{
+    if (!account || !account->host.alloc || !account->host.realloc
+            || !account->host.free)
+        return 0;
+    if (account->live > account->peak || account->live > account->limit)
+        return 0;
+    if (account->fixed > account->live) return 0;
+    if (account->allocated > account->live
+            || account->fixed != account->live - account->allocated)
+        return 0;
+    if (account->active_count > account->allocated / axi_mem_header_bytes())
+        return 0;
+    if ((account->active == NULL) != (account->active_count == 0))
+        return 0;
+    return 1;
+}
+
+/* The involved header must be a member of the live list: its neighbours'
+ * reciprocal links must point back at it, and a header with no predecessor
+ * must be the list head. This is O(1) and preserves the old scan's
+ * membership guarantee for the pointer being freed/reallocated. */
+#ifndef AXI_MEM_PARANOID
+static int header_in_list(const axi_mem_account *account,
+                          const struct axi_mem_allocation_header *header)
+{
+    if (header->previous) {
+        if (header->previous->next != header) return 0;
+    } else if (account->active != header) {
+        return 0;
+    }
+    if (header->next && header->next->previous != header) return 0;
+    return 1;
+}
+#endif /* AXI_MEM_PARANOID */
+
+#ifdef AXI_MEM_PARANOID
+/* Full-list audit, kept only for debug/gate builds (compile with
+ * -DAXI_MEM_PARANOID). It re-validates every live header, the list
+ * linkage and the live total, exactly as the old hot-path validation did.
+ * It is never on the hot path: the O(1) validation below is the only
+ * check in normal builds, so a corrupted header that is not involved in
+ * the current operation is caught here in paranoid builds but not in
+ * production builds. The incremental `allocated` counter keeps the
+ * common total-corruption cases (e.g. tampered `fixed`/`live`) caught
+ * in O(1) as well. */
+static int account_audit_full(const axi_mem_account *account, const void *ptr,
+                              struct axi_mem_allocation_header **found)
 {
     const struct axi_mem_allocation_header *header;
     const struct axi_mem_allocation_header *previous = NULL;
@@ -145,12 +269,7 @@ static int account_valid(const axi_mem_account *account, const void *ptr,
     size_t total = 0;
     size_t i;
 
-    if (!account || !account->host.alloc || !account->host.realloc
-            || !account->host.free || account->live > account->peak
-            || account->live > account->limit)
-        return 0;
-    if (account->active_count > account->live / axi_mem_header_bytes())
-        return 0;
+    if (!account_invariants_ok(account)) return 0;
     header = account->active;
     for (i = 0; i < account->active_count; i++) {
         size_t before = total;
@@ -170,6 +289,37 @@ static int account_valid(const axi_mem_account *account, const void *ptr,
      * still validate. Publish the match only after the complete scan. */
     if (found) *found = candidate;
     return 1;
+}
+#endif /* AXI_MEM_PARANOID */
+
+/* O(1) validation of one operation. Only the header of the pointer
+ * involved (free/realloc) is dereferenced; operations without a pointer
+ * (alloc/reserve/release) spot-check the list head, which is also O(1).
+ * The involved header's magic/state/owner/charged are still fully
+ * validated by header_valid, exactly as before. */
+static int account_valid(const axi_mem_account *account, const void *ptr,
+                         struct axi_mem_allocation_header **found)
+{
+#ifdef AXI_MEM_PARANOID
+    return account_audit_full(account, ptr, found);
+#else
+    struct axi_mem_allocation_header *header = NULL;
+
+    if (found) *found = NULL;
+    if (!account_invariants_ok(account)) return 0;
+    if (!ptr) {
+        if (account->active
+                && (!header_valid(account->active, account)
+                    || account->active->previous != NULL))
+            return 0;
+        return 1;
+    }
+    if (!candidate_header(account, ptr, &header)) return 0;
+    if (!header_valid(header, account)) return 0;
+    if (!header_in_list(account, header)) return 0;
+    if (found) *found = header;
+    return 1;
+#endif
 }
 
 static int begin_operation_find(axi_mem_account *account, const void *ptr,
@@ -293,7 +443,11 @@ void *axi_mem_alloc(axi_mem_account *account, size_t size)
     header->owner = account;
     header->charged = charged;
     header->requested = size;
+    /* The host may have reused an address freed through this account;
+     * from here on the header is live again, never freed. */
+    freed_clear(account, header);
     link_first(account, header);
+    account->allocated += charged;
     if (account->live > account->peak) account->peak = account->live;
     return payload(header);
 }
@@ -360,13 +514,23 @@ void *axi_mem_realloc(axi_mem_account *account, void *ptr, size_t size)
     }
 
     replace_link(account, resized, previous, next);
+    if (resized != header)
+        freed_record(account, header); /* host realloc freed the old block */
+    /* The resized header is live again -- including when the host handed
+     * back an address freed through this account before, which must stop
+     * looking freed (same ABA clear as in axi_mem_alloc). */
+    freed_clear(account, resized);
     resized->magic = AXI_MEM_HEADER_MAGIC;
     resized->state = AXI_MEM_STATE_LIVE;
     resized->owner = account;
     resized->charged = new_charged;
     resized->requested = size;
-    if (new_charged < old_charged)
+    if (new_charged < old_charged) {
         account->live -= old_charged - new_charged;
+        account->allocated -= old_charged - new_charged;
+    } else if (new_charged > old_charged) {
+        account->allocated += new_charged - old_charged;
+    }
     if (account->live > account->peak) account->peak = account->live;
     return payload(resized);
 }
@@ -385,6 +549,7 @@ int axi_mem_free(axi_mem_account *account, void *ptr)
     charged = header->charged;
     unlink_header(account, header);
     account->live -= charged;
+    account->allocated -= charged;
     header->magic = AXI_MEM_HEADER_FREED;
     header->state = AXI_MEM_STATE_FREED;
     header->owner = NULL;
@@ -392,6 +557,7 @@ int axi_mem_free(axi_mem_account *account, void *ptr)
     header->requested = 0;
     header->previous = NULL;
     header->next = NULL;
+    freed_record(account, header);
     account->host.free(account->host.context, header);
     return 1;
 }

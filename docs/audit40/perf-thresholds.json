@@ -1,0 +1,24 @@
+{
+  "alloc_16384_allocate": 20.0,
+  "alloc_16384_free": 5.0,
+  "alloc_8192_allocate": 10.0,
+  "alloc_8192_free": 5.0,
+  "asm_1000000": 100.0,
+  "asm_250000": 30.0,
+  "loop_4m_trace_0": 70.0,
+  "loop_4m_trace_1": 450.0,
+  "measured_at": "Wave 8, 2026-12-03, commit b936139 + this wave's perf-check tooling, default -O2 build, shared host",
+  "note": "Opt-in tripwire thresholds for the Wave 1-8 performance gains, checked by tools/perf-regression.py (make perf-check). NOT part of `make gate`: this repository imposes no timing thresholds in gates (see the Makefile `bench` comment and docs/audit80/gates.md). Limits are medians over 3 reps, in milliseconds, with roughly 2x headroom over the medians measured at the end of Wave 8 on a shared host, so normal CPU variation must not trip them. A breach means a large regression worth investigating, not a failed gate. Baseline (pre-Wave-1) medians for reference: vm_5000000 ~196 ms, alloc_16384 allocate ~575 ms / free ~571 ms, alloc_8192 allocate ~133 ms / free ~130 ms, asm_1000000 ~50 ms, asm_250000 ~13 ms, loop_4m no-trace ~62 ms, loop_4m with trace ~3515 ms, decide() big ~33.6 ms/eval. Paired before/after samples live in docs/audit40/benchmark.json (tools/audit40-bench.py).",
+  "vm_5000000": 300.0,
+  "wave8_medians_ms": {
+    "alloc_16384_allocate": 2.07,
+    "alloc_16384_free": 0.343,
+    "alloc_8192_allocate": 0.563,
+    "alloc_8192_free": 0.154,
+    "asm_1000000": 47.8,
+    "asm_250000": 11.8,
+    "loop_4m_trace_0": 31.8,
+    "loop_4m_trace_1": 205.5,
+    "vm_5000000": 128.6
+  }
+}

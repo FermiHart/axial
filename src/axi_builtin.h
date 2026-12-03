@@ -57,6 +57,26 @@ const axi_builtin_info *axi_builtin_lookup(const char *name, size_t len);
  * invocation uses large automatic scratch. */
 int axi_builtin_scratch_bytes(const char *name, size_t len, size_t *bytes);
 
+/* Index-dispatched variants (Wave 2). `bi` must come from
+ * `axi_builtin_lookup`: dispatch switches on the builtin's index in the
+ * registry instead of re-running the lookup (strlen + table scan) and the
+ * strcmp/strncmp chain of `axi_builtin_exec` on every OP_BUILTIN. */
+int axi_builtin_exec_info(const axi_builtin_info *bi, const axi_vval *args,
+                          int arity, axi_vval *out, const char **errmsg,
+                          char *json_scratch, size_t json_scratch_cap);
+/* Wave 4: same dispatch, but JSON builtins validate the document once per
+ * invocation through the caller's `axi_json_doc_cache` (NULL = validate on
+ * every call, exactly like `axi_builtin_exec_info`). The VM passes its
+ * per-invocation cache; direct callers keep the old behavior by default. */
+struct axi_json_doc_cache;
+int axi_builtin_exec_info_cached(const axi_builtin_info *bi, const axi_vval *args,
+                                 int arity, axi_vval *out, const char **errmsg,
+                                 char *json_scratch, size_t json_scratch_cap,
+                                 struct axi_json_doc_cache *json_cache);
+int axi_builtin_scratch_bytes_info(const axi_builtin_info *bi, size_t *bytes);
+/* 1 when the builtin reads JSON through the invocation scratch arena. */
+int axi_builtin_needs_json_scratch(const axi_builtin_info *bi);
+
 /* Execute a builtin. args[0..arity-1] are inputs; out is written on success.
  * Returns 0 on success, -1 on failure with *errmsg set. */
 int axi_builtin_exec(const char *name, const axi_vval *args, int arity,

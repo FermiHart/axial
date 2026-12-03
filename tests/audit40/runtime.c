@@ -391,6 +391,56 @@ static void effect_records_and_grants(void)
     CHECK(grants.n == 2);
 }
 
+/* Wave 2: grants verify cache — a set verified once must not pay the full
+ * O(n^2) check again while unchanged, and ANY change after verification
+ * (through the API or by direct writes behind it) must be detected. */
+static void grants_verify_cache(void)
+{
+    axi_grants grants;
+    uint64_t full;
+    axi_grants_init(&grants);
+    CHECK(axi_grants_add(&grants, "io.Write") == 0);
+    CHECK(axi_grants_add(&grants, "fs.Read") == 0);
+    /* Verification populates the cache; the count moves by exactly one
+     * full check for this verify (adds already verified on their own). */
+    full = grants.verify_full_count;
+    CHECK(axi_grants_verify(&grants) == 0);
+    CHECK(grants.verify_cached);
+    CHECK(grants.verify_full_count == full + 1);
+    full = grants.verify_full_count;
+    /* Unchanged set: repeated has/verify answer from the cache. */
+    CHECK(axi_grants_has(&grants, "io.Write"));
+    CHECK(axi_grants_has(&grants, "fs.Read"));
+    CHECK(axi_grants_verify(&grants) == 0);
+    CHECK(grants.verify_full_count == full);
+    /* Direct in-place mutation of a name byte: the cache is invalidated
+     * (one more full check runs) and the CURRENT set is served — the new
+     * name is granted, the old one is not. The mutated set is still valid,
+     * so verify stays 0; the point is that nothing stale is served. */
+    grants.name[0][0] = 'x';
+    CHECK(!axi_grants_has(&grants, "io.Write"));
+    CHECK(axi_grants_has(&grants, "xo.Write"));
+    CHECK(axi_grants_verify(&grants) == 0);
+    CHECK(grants.verify_full_count == full + 1);
+    /* Restoring the byte restores validity (and re-caches the good set). */
+    grants.name[0][0] = 'i';
+    CHECK(axi_grants_has(&grants, "io.Write"));
+    CHECK(axi_grants_verify(&grants) == 0);
+    full = grants.verify_full_count;
+    CHECK(axi_grants_has(&grants, "io.Write"));
+    CHECK(grants.verify_full_count == full);
+    /* Growing the set through the API invalidates the cache as well. */
+    CHECK(axi_grants_add(&grants, "io.Read") == 0);
+    CHECK(axi_grants_has(&grants, "io.Read"));
+    CHECK(grants.verify_full_count == full + 1);
+    /* A corrupted set stays refused from the cache (no silent re-accept). */
+    grants.n = 2; memcpy(grants.name[1], grants.name[0], AXI_CAPNAME);
+    CHECK(!axi_grants_has(&grants, "io.Write"));
+    CHECK(axi_grants_verify(&grants) != 0);
+    CHECK(!axi_grants_has(&grants, "io.Write"));
+    CHECK(axi_grants_verify(&grants) != 0);
+}
+
 static uint64_t fixed_now(void *opaque, int *ok)
 {
     (void)opaque;
@@ -697,6 +747,7 @@ int main(int argc, char **argv)
     typed_equality();
     replay_bounds();
     effect_records_and_grants();
+    grants_verify_cache();
     replay_effect_refusal();
     resource_transactions();
     assembly_spans_and_strings();

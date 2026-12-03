@@ -422,10 +422,39 @@ int axi_grants_has(const axi_grants *g, const char *name)
     return 0;
 }
 
+/* The O(n^2) pairwise duplicate scan, now run only when the cached
+ * snapshot no longer matches the set. */
+static int grants_verify_full(const axi_grants *g);
+
 int axi_grants_verify(const axi_grants *g)
 {
-    int i, j;
+    axi_grants *m;
+    int rc;
     if (!g || g->n < 0 || g->n > AXI_CAP_MAX) return -1;
+    /* Cache hit: same count, same name bytes as the last full check. The
+     * memcmp covers exactly the slots verify reads, so any mutation of the
+     * set (through the API or behind it) misses and re-runs the full check.
+     * An empty set verifies once and then answers from the cache too. */
+    if (g->verify_cached && g->verify_snap_n == g->n
+            && memcmp(g->verify_snap, g->name,
+                      (size_t)g->n * AXI_CAPNAME) == 0)
+        return g->verify_result;
+    rc = grants_verify_full(g);
+    /* Cache update casts away const; see the struct comment in axi_effect.h. */
+    m = (axi_grants *)g;
+    memcpy(m->verify_snap, g->name, (size_t)g->n * AXI_CAPNAME);
+    m->verify_snap_n = g->n;
+    m->verify_result = rc;
+    m->verify_cached = 1;
+    m->verify_full_count++;
+    return rc;
+}
+
+/* The O(n^2) pairwise duplicate scan, now run only when the cached
+ * snapshot no longer matches the set. */
+static int grants_verify_full(const axi_grants *g)
+{
+    int i, j;
     for (i = 0; i < g->n; i++) {
         const char *end = memchr(g->name[i], '\0', AXI_CAPNAME);
         if (!end || end == g->name[i]) return -1;

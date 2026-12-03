@@ -5,7 +5,7 @@
 HOSTCC ?= cc
 PYTHON ?= python3
 CPPFLAGS ?=
-CFLAGS ?= -std=c99 -Wall -Wextra -Werror -O1 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE
+CFLAGS ?= -std=c99 -Wall -Wextra -Werror -O2 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE
 LDFLAGS ?=
 LDLIBS ?= -lm
 BUILD ?= build
@@ -32,7 +32,7 @@ AUTHORITY_BUILD := $(abspath $(BUILD))/audit80-security
 RUNTIME_CHECKS := runtime_workloads runtime_lifecycle runtime_memory runtime_stack runtime_concurrency runtime_concurrency_uncached runtime_concurrency_software runtime_io_faults runtime_recovery
 TSAN_CHECKS := runtime_concurrency runtime_concurrency_uncached runtime_concurrency_software
 
-.PHONY: all dev release demo gate-fast gate-cli gate-audit gate-identity gate-frontend gate-frontend40 gate-frontend80 gate-numeric gate-security gate-authority-build gate-authority gate-workers gate-compiler gate-runtime gate-tsan gate bench clean FORCE
+.PHONY: all dev release demo gate-fast gate-cli gate-audit gate-identity gate-frontend gate-frontend40 gate-frontend80 gate-numeric gate-security gate-authority-build gate-authority gate-workers gate-compiler gate-runtime gate-tsan gate bench perf-check clean FORCE
 all: dev
 dev: $(AXI)
 release:
@@ -133,6 +133,14 @@ gate: gate-identity gate-fast gate-cli gate-audit gate-frontend gate-numeric gat
 
 # Build probes only; measurements are opt-in and have no speed thresholds.
 bench: $(BUILD)/audit40/embed $(BUILD)/audit40/seal $(BUILD)/audit40/runtime_bench
+
+# Opt-in tripwire for the Wave 1-8 performance gains: median of 3 reps per
+# case against docs/audit40/perf-thresholds.json (tools/perf-regression.py).
+# Deliberately NOT part of `make gate`: gates impose no timing thresholds,
+# and a shared host's timing varies. Pass --loop-dir to also check the 4M
+# loop with/without --trace (needs loop1m.axb + test.pk in that directory).
+perf-check: bench
+	$(PYTHON) tools/perf-regression.py --source='$(CURDIR)'
 
 # A separate consumer profile; the native gate keeps its original requirements.
 .PHONY: gate-portable
