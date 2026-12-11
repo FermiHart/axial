@@ -22,6 +22,13 @@ typedef struct {
     uint32_t ed_off, ed_len;
     uint32_t ed_textlen;
     char     ed_text[AXI_DIAG_MSG];
+    /* VM trap location (empty/AXI_NO_OFF for source diagnostics):
+     * which cell stopped, at which instruction. Set only by
+     * axi_diag_add_trap (the VM's vtrap), appended at the end so the
+     * pre-existing field layout is untouched. */
+    char     trap_cell[64];
+    uint32_t trap_cell_index;
+    uint32_t trap_pc;
 } axi_diag;
 
 typedef struct axi_diags {
@@ -37,6 +44,12 @@ void axi_diag_add(axi_diags *ds, const char *code,
 void axi_diag_add_at(axi_diags *ds, const char *code,
                      uint32_t line, uint32_t col, uint32_t len, uint32_t off,
                      const char *msg, const char *fix);
+/* Trap diagnostic carrying the VM location (cell name + index + pc)
+ * alongside the usual code/message/fix. trap_cell is copied bounded;
+ * pass AXI_NO_OFF as cell_index when unknown. */
+void axi_diag_add_trap(axi_diags *ds, const char *code,
+                       const char *trap_cell, uint32_t trap_cell_index,
+                       uint32_t trap_pc, const char *msg, const char *fix);
 void axi_diag_add_fix(axi_diags *ds, const char *code,
                       uint32_t line, uint32_t col, uint32_t len, uint32_t off,
                       const char *msg, const char *fix,

@@ -30,6 +30,18 @@ static int before(const axi_diag *a, const axi_diag *b)
     return a->off < b->off;
 }
 
+/* Public diagnostic sets are byte-ordered. Equal offsets remain stable. */
+static void diag_insert(axi_diags *ds, const axi_diag *d)
+{
+    int at = ds->n;
+    while (at > 0 && before(d, &ds->d[at - 1])) {
+        ds->d[at] = ds->d[at - 1];
+        at--;
+    }
+    ds->d[at] = *d;
+    ds->n++;
+}
+
 void axi_diag_add_fix(axi_diags *ds, const char *code,
                       uint32_t line, uint32_t col, uint32_t len, uint32_t off,
                       const char *msg, const char *fix,
@@ -37,7 +49,6 @@ void axi_diag_add_fix(axi_diags *ds, const char *code,
                       const char *repl, uint32_t replen)
 {
     axi_diag d;
-    int at;
 
     if (!ds) return;
     if (ds->n >= AXI_DIAG_MAX) {
@@ -58,14 +69,29 @@ void axi_diag_add_fix(axi_diags *ds, const char *code,
         d.has_edit = 1;
     }
 
-    /* Public diagnostic sets are byte-ordered. Equal offsets remain stable. */
-    at = ds->n;
-    while (at > 0 && before(&d, &ds->d[at - 1])) {
-        ds->d[at] = ds->d[at - 1];
-        at--;
+    diag_insert(ds, &d);
+}
+
+void axi_diag_add_trap(axi_diags *ds, const char *code,
+                       const char *trap_cell, uint32_t trap_cell_index,
+                       uint32_t trap_pc, const char *msg, const char *fix)
+{
+    axi_diag d;
+
+    if (!ds) return;
+    if (ds->n >= AXI_DIAG_MAX) {
+        if (ds->dropped < INT_MAX) ds->dropped++;
+        return;
     }
-    ds->d[at] = d;
-    ds->n++;
+    memset(&d, 0, sizeof d);
+    copy_str(d.code, sizeof d.code, code);
+    d.off = AXI_NO_OFF;
+    copy_str(d.msg, sizeof d.msg, msg);
+    copy_str(d.fix, sizeof d.fix, fix ? fix : "");
+    copy_str(d.trap_cell, sizeof d.trap_cell, trap_cell ? trap_cell : "");
+    d.trap_cell_index = trap_cell_index;
+    d.trap_pc = trap_pc;
+    diag_insert(ds, &d);
 }
 
 void axi_diag_add_at(axi_diags *ds, const char *code,

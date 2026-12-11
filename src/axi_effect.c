@@ -625,6 +625,8 @@ replay_done:
     if (!effect_deadline_allows_attempt(ctx, journal, attempt)) return -1;
     if (mode == AXI_REPLAY_RECORD
             && axi_replay_prepare(ctx->replay, len) != 0) {
+        if (ctx && ctx->replay && ctx->replay->limit_exceeded)
+            ((axi_host_eff_ctx *)ctx)->replay_limit = 1;
         if (ctx) ((axi_host_eff_ctx *)ctx)->host_outcome = -1;
         if (journal) (void)axi_effect_journal_finish_effect(journal, attempt, ctx);
         return -1;
@@ -641,8 +643,13 @@ replay_done:
                               has_str ? ctx->result_len : sizeof(r),
                                fuel_after - fuel_before,
                                ctx->record_digest, ctx->record_nbytes,
-                               has_str) != 0)
-            if (ctx) ((axi_host_eff_ctx *)ctx)->evidence_failed = 1;
+                               has_str) != 0) {
+            if (ctx) {
+                ((axi_host_eff_ctx *)ctx)->evidence_failed = 1;
+                if (ctx->replay && ctx->replay->limit_exceeded)
+                    ((axi_host_eff_ctx *)ctx)->replay_limit = 1;
+            }
+        }
     }
     if (ctx) {
         ((axi_host_eff_ctx *)ctx)->host_outcome = r;

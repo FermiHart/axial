@@ -160,6 +160,7 @@ void axi_replay_init_accounted(axi_replay *R, const uint8_t mod_hash[32],
     R->n = R->cap = 0;
     R->cursor = 0;
     R->oom = 0;
+    R->limit_exceeded = 0;
     R->mode = AXI_REPLAY_NONE;
     R->account = account;
     if (mod_hash) memcpy(R->mod_hash, mod_hash, 32);
@@ -191,6 +192,8 @@ int axi_replay_prepare(axi_replay *R, size_t payload_len)
 {
     size_t bytes;
     if (!R || R->mode != AXI_REPLAY_RECORD) return 0;
+    if (payload_len > sizeof R->records[0].payload)
+        R->limit_exceeded = 1;
     if (!replay_shape(R) || payload_len > sizeof R->records[0].payload) {
         R->oom = 1;
         return -1;
@@ -235,6 +238,9 @@ int axi_replay_record(axi_replay *R, const char *cap, const char *cell,
     if (!R || R->mode != AXI_REPLAY_RECORD) return 0; /* no-op when not recording */
     cap_len = replay_name_len(cap);
     cell_len = replay_name_len(cell);
+    if (plen > sizeof R->records[0].payload
+        || rlen > sizeof R->records[0].result)
+        R->limit_exceeded = 1;
     if (!replay_shape(R) || cap_len == 0 || cap_len >= AXI_CAPNAME
             || cell_len == 0 || cell_len >= AXI_CAPNAME
             || plen > sizeof R->records[0].payload

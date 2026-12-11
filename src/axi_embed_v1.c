@@ -418,6 +418,17 @@ static void diag_publish_internal(axi_embed_v1_diag_buffer *public_diags,
         memcpy(target->code, source->code, sizeof target->code);
         memcpy(target->message, source->msg, sizeof target->message);
         memcpy(target->repair, source->fix, sizeof target->repair);
+        if (source->trap_cell[0]) {
+            /* v1 has no cell field: pc goes to offset, cell+pc are
+             * named in the message when it has room. */
+            char suffix[96];
+            int len = snprintf(suffix, sizeof suffix, " [trap %s:%u]",
+                               source->trap_cell, source->trap_pc);
+            size_t cur = strlen(target->message);
+            if (len > 0 && cur + (size_t)len < sizeof target->message)
+                memcpy(target->message + cur, suffix, (size_t)len + 1);
+            target->offset = source->trap_pc;
+        }
     }
     public_diags->count = count;
     public_diags->dropped = available - count

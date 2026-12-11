@@ -391,6 +391,8 @@ long axi_host_fs_read(const axi_host_eff_ctx *ctx, const void *buf, size_t len)
     if (n >= 65536u || !ctx || !ctx->resources || !ctx->account) goto done;
     if (ctx && ctx->replay && ctx->replay->mode == AXI_REPLAY_RECORD
             && n > sizeof ctx->replay->records[0].result) {
+        ((axi_host_eff_ctx *)ctx)->replay_limit = 1;
+        ctx->replay->limit_exceeded = 1;
         goto done;
     }
     data = axi_resource_output_alloc(ctx->resources, ctx->account, n + 1u);

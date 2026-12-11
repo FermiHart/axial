@@ -42,6 +42,39 @@ typedef struct axi_vm_output_storage {
     axi_mem_account *account;
 } axi_vm_output_storage;
 void axi_vm_output_storage_release(axi_vm_output_storage *storage);
+/* Effectful doors: the same internal invocation with the evidence
+ * contexts wired. The pure public door above passes ledger=NULL, which
+ * makes every OP_EFF trap AXI-R017 (an effect with no receipt is
+ * refused before it touches the world); hosts that run effectful cells
+ * (embedders, kernels) need these. ledger, journal, account,
+ * resources and storage are required; refusal is AXI-E001. The
+ * behavioural delta over axi_vm_run_contract_cell_diag is only the
+ * added parameters:
+ * sink stays NULL (hosts that need a sink keep the CLI runner or the
+ * invocation door). */
+int axi_vm_run_contract_cell_effectful_diag(
+    const axb_contract_mod *m, uint32_t ci,
+    const axi_vval *args, uint8_t argc,
+    axi_vval *out, uint64_t fuel_budget,
+    uint64_t *fuel_used,
+    const axi_grants *grants, axi_ledger *ledger,
+    axi_effect_journal *journal,
+    axi_mem_account *account, axi_resource_envelope *resources,
+    axi_vm_output_storage *storage, axi_diags *diags);
+/* Same door with the deterministic replay context wired (RECORD feeds
+ * axi_replay_record from the real host calls; REPLAY peeks recorded
+ * results without touching the host). replay may be NULL (same as the
+ * door above). */
+int axi_vm_run_contract_cell_effectful_replay_diag(
+    const axb_contract_mod *m, uint32_t ci,
+    const axi_vval *args, uint8_t argc,
+    axi_vval *out, uint64_t fuel_budget,
+    uint64_t *fuel_used,
+    const axi_grants *grants, axi_ledger *ledger,
+    axi_effect_journal *journal,
+    axi_mem_account *account, axi_resource_envelope *resources,
+    axi_vm_output_storage *storage, axi_diags *diags,
+    axi_replay *replay);
 int axi_vm_run_contract_cell_preverified_pure_scoped_diag(
     const axb_contract_mod *m, uint32_t ci,
     const axi_vval *args, uint8_t argc, axi_vval *out,

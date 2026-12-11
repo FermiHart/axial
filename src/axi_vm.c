@@ -329,8 +329,20 @@ static int value_equal(const vval *x, const vval *y)
 
 static void vtrap(vm *V, const axb_cell *c, uint32_t pc, const char *code,
                    const char *msg, const char *fix) {
-    if (V->diags)
-        axi_diag_add(V->diags, code, 0, 0, 0, msg, fix);
+    if (V->diags) {
+        /* Structured location: the trap knows its cell + pc; carry
+         * both in the diag instead of discarding them (the stderr
+         * rendering below always had them). Index by pointer scan:
+         * trap paths are cold. */
+        uint32_t ci = AXI_NO_OFF;
+        if (V->m && c) {
+            for (uint32_t i = 0; i < V->m->n; i++) {
+                if (&V->m->cells[i] == c) { ci = i; break; }
+            }
+        }
+        axi_diag_add_trap(V->diags, code, c ? c->name : "", ci, pc,
+                          msg, fix);
+    }
     else
         fprintf(AXI_ERR, "%s %s:%u: %s | fix: %s\n",
                 code, c->name, pc, msg, fix);
@@ -1468,7 +1480,10 @@ dispatch:
              * set: a run that was never told it could touch the world does
              * not get to discover that it can. */
             if (!V->grants || !axi_grants_has(V->grants, ename)) {
-                vtrap(V, c, pc, "AXI-R007", "effect declared but not granted",
+                char note[96];
+                snprintf(note, sizeof note,
+                         "effect '%s' declared but not granted", ename);
+                vtrap(V, c, pc, "AXI-R007", note,
                       "authorise it explicitly: axi run … --cap <Name.Verb>");
                 return 0;
             }
@@ -1578,6 +1593,15 @@ dispatch:
                 return 0;
             }
             if (wrote < 0) {
+                if (hectx.replay_limit) {
+                    /* RECORD refused before the host ran (or the host
+                     * refused only because the result cannot be
+                     * recorded inline): typed, not a generic refusal. */
+                    vtrap(V, c, pc, "AXI-R027",
+                          "replay record exceeds the 1024-byte limit",
+                          "shorten the payload/result or run without recording");
+                    return 0;
+                }
                 /* rule 4: a failed effect leaves no row. The verdict carries
                  * it, and the verdict is sealed into the trace like any
                  * other refusal — the history stays complete. */
@@ -1607,7 +1631,9 @@ dispatch:
             }
             if (hectx.evidence_failed) {
                 vtrap(V, c, pc, "AXI-R019",
-                      "host effect committed but replay evidence failed",
+                      hectx.replay_limit
+                        ? "host effect committed but replay record exceeds the 1024-byte limit"
+                        : "host effect committed but replay evidence failed",
                       "treat the action as committed and repair the evidence sink");
                 return 0;
             }
@@ -1640,7 +1666,11 @@ dispatch:
             }
             if (bi->cap != CAP_NONE) {
                 if (!V->grants || !axi_grants_has(V->grants, bi->cap_name)) {
-                    vtrap(V, c, pc, "AXI-R007", "builtin declared but not granted",
+                    char note[96];
+                    snprintf(note, sizeof note,
+                             "builtin '%s' declared but not granted",
+                             bi->cap_name);
+                    vtrap(V, c, pc, "AXI-R007", note,
                           "authorise it explicitly: axi run … --cap <Name>");
                     return 0;
                 }
@@ -1970,6 +2000,32 @@ static int run_contract_cell_diag_for_invocation(
     V.diags = diags;
     V.mem_account = mem_account;
     V.resources = resources;
+    /* P2-7 admission: declared effect caps of this cell (manifest caps
+     * that are also in the module .eff table) must be granted before
+     * any instruction runs — a mistyped grant name refuses here, by
+     * name, instead of trapping AXI-R007 mid-cell at the first EFF.
+     * Skipped when grants is NULL (pure doors keep OP_EFF as the last
+     * door: no grant set at all still refuses every effect there). */
+    if (grants && m->manifest) {
+        const axb_manifest *mf = &m->manifest[ci];
+        for (uint32_t j = 0; j < mf->ncaps; j++) {
+            char capname[AXI_CAPNAME];
+            size_t clen = mf->caps[j].len;
+            if (clen == 0 || clen >= sizeof capname) continue;
+            memcpy(capname, mf->caps[j].p, clen);
+            capname[clen] = 0;
+            if (axb_mod_eff_index(&m->body, capname) < 0) continue;
+            if (!axi_grants_has(grants, capname)) {
+                char note[128];
+                snprintf(note, sizeof note,
+                         "cell '%s' requires cap '%s' not granted",
+                         m->body.cells[ci].name, capname);
+                vtrap(&V, &m->body.cells[ci], 0, "AXI-R007", note,
+                      "authorise it explicitly: axi run … --cap <Name.Verb>");
+                goto done;
+            }
+        }
+    }
     ok = run_cell(&V, ci, a, argc, &ret, 0, budget);
     if (ok) {
         axi_vval published;
@@ -2059,6 +2115,62 @@ int axi_vm_run_contract_cell_diag(const axb_contract_mod *m, uint32_t ci,
                                                    grants, sink, diags, 0, NULL,
                                                    NULL, NULL, NULL, NULL, NULL,
                                                    NULL, 0, 0, NULL, NULL, NULL);
+}
+
+/* Effectful doors: see axi_vm.h. Same internal invocation as the
+ * public pure door, with ledger/account/resources/storage wired (the
+ * CLI accounted runner keeps this wiring TU-static). */
+int axi_vm_run_contract_cell_effectful_diag(
+    const axb_contract_mod *m, uint32_t ci,
+    const axi_vval *args, uint8_t argc,
+    axi_vval *out, uint64_t fuel_budget,
+    uint64_t *fuel_used,
+    const axi_grants *grants, axi_ledger *ledger,
+    axi_effect_journal *journal,
+    axi_mem_account *account, axi_resource_envelope *resources,
+    axi_vm_output_storage *storage, axi_diags *diags)
+{
+    if (!ledger || !journal || !account || !resources || !storage) {
+        vm_api_diag(diags, "AXI-E001",
+                    "effectful VM call has no evidence context",
+                    "provide ledger, journal, memory account, resource "
+                    "envelope and output storage");
+        return 0;
+    }
+    return run_contract_cell_diag_for_invocation(m, ci, args, argc, out,
+                                                  fuel_budget, fuel_used, NULL,
+                                                  grants, NULL, diags, 0, NULL,
+                                                  NULL, NULL, ledger, journal,
+                                                  NULL, NULL, 0, 0, account,
+                                                  resources, storage);
+}
+
+/* Replay-aware variant of the effectful door: identical wiring plus
+ * the deterministic replay context. */
+int axi_vm_run_contract_cell_effectful_replay_diag(
+    const axb_contract_mod *m, uint32_t ci,
+    const axi_vval *args, uint8_t argc,
+    axi_vval *out, uint64_t fuel_budget,
+    uint64_t *fuel_used,
+    const axi_grants *grants, axi_ledger *ledger,
+    axi_effect_journal *journal,
+    axi_mem_account *account, axi_resource_envelope *resources,
+    axi_vm_output_storage *storage, axi_diags *diags,
+    axi_replay *replay)
+{
+    if (!ledger || !journal || !account || !resources || !storage) {
+        vm_api_diag(diags, "AXI-E001",
+                    "effectful VM call has no evidence context",
+                    "provide ledger, journal, memory account, resource "
+                    "envelope and output storage");
+        return 0;
+    }
+    return run_contract_cell_diag_for_invocation(m, ci, args, argc, out,
+                                                  fuel_budget, fuel_used, NULL,
+                                                  grants, NULL, diags, 0, NULL,
+                                                  NULL, NULL, ledger, journal,
+                                                  replay, NULL, 0, 0, account,
+                                                  resources, storage);
 }
 
 int axi_vm_run_contract_cell_preverified_pure_diag(

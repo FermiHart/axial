@@ -51,6 +51,8 @@ struct axi_replay {
     uint8_t mod_hash[32];       /* module hash for verification */
     int mode;                   /* NONE / RECORD / REPLAY */
     int oom;
+    int limit_exceeded;         /* payload/result over the 1024 B inline
+                                   bound (typed distinct from oom) */
     axi_mem_account *account;   /* optional, caller-owned allocation account */
 };
 

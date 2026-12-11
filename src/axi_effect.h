@@ -253,6 +253,7 @@ typedef struct axi_host_eff_ctx {
     uint8_t           attempt_state;
     int64_t           host_outcome;
     int               evidence_failed;
+    int               replay_limit;  /* RECORD refused: over the 1024 B bound */
 } axi_host_eff_ctx;
 
 typedef struct {
