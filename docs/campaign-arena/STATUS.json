@@ -25,7 +25,9 @@
     {
       "id": "W03",
       "title": "Embed DIST admission regression",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-audit (build/audit40/embed_dist)",
+      "evidence": "16 checks PASS: DIST refused under ADMIT_CHECKED (ctx NULL), admitted signature-valid, eval inc2(40)=42; seal_verify(execute=1) fails closed on DIST"
     },
     {
       "id": "W04",
@@ -163,5 +165,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W03"
+  "next": "W04"
 }
