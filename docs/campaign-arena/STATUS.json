@@ -46,7 +46,9 @@
     {
       "id": "W06",
       "title": "seal/seal-dist from .axi source",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-dist",
+      "evidence": "seal/seal-dist accept .axi source via contract_load_master (axs trial parse, else parse+typecheck+codegen); source vs axs DIST subject identical for policy-master fixture"
     },
     {
       "id": "W07",
@@ -169,5 +171,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W06"
+  "next": "W07"
 }

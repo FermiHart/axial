@@ -51,6 +51,8 @@ case "$out" in
     "dist-sealed: 2 law commitments subject "*) ;;
     *) fail "seal-dist output malformed: $out" ;;
 esac
+SUBJECT_AXS=$(printf '%s' "$out" | sed -n 's/.*subject \([0-9a-f]*\).*/\1/p')
+[ -n "$SUBJECT_AXS" ] || fail "seal-dist subject missing"
 "$AXI_REAL" verify "$DIST_AXB" --trusted-key "$PUB" >/dev/null \
     || fail "dist signature does not verify"
 out=$("$AXI_REAL" check-dist "$DIST_AXB" --trusted-key "$PUB") \
@@ -59,6 +61,19 @@ case "$out" in
     "dist-commit "*"laws 2") ;;
     *) fail "check-dist output malformed: $out" ;;
 esac
+
+# --- Source door (W06): .axi seals directly, same DIST subject. ---
+out=$("$AXI_REAL" seal-dist tests/dist/policy-master.axi -o "$TMPD/dist-src.axb" \
+        --signing-key "$SEED") || fail "seal-dist from .axi source failed"
+SUBJECT_SRC=$(printf '%s' "$out" | sed -n 's/.*subject \([0-9a-f]*\).*/\1/p')
+[ "$SUBJECT_SRC" = "$SUBJECT_AXS" ] \
+    || fail "source/axs DIST subjects diverge: $SUBJECT_SRC vs $SUBJECT_AXS"
+"$AXI_REAL" check-dist "$TMPD/dist-src.axb" --trusted-key "$PUB" >/dev/null \
+    || fail "check-dist refused source-sealed dist artifact"
+"$AXI_REAL" seal tests/dist/policy-master.axi -o "$TMPD/master-src.axb" \
+    --signing-key "$SEED" >/dev/null || fail "seal from .axi source failed"
+"$AXI_REAL" check-seal "$TMPD/master-src.axb" --trusted-key "$PUB" >/dev/null \
+    || fail "check-seal refused source-sealed master"
 
 # --- Fail-closed separation of maturities. ---
 if "$AXI_REAL" check-seal "$DIST_AXB" --trusted-key "$PUB" >/dev/null 2>&1; then

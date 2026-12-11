@@ -1164,6 +1164,49 @@ int axb_contract_seal_verify(const axb_contract_mod *m, int execute)
     return axb_contract_seal_verify_accounted(m, execute, NULL);
 }
 
+/* Load a seal master from either door: exact contract AXS text, or Axial
+ * source (.axi), lowered through the same codegen the compiler uses — so
+ * both doors produce byte-identical contract models (campaign W06).
+ * On success *text_out owns the AXS text the model was parsed from. */
+static int contract_load_master(const char *in, axb_contract_mod *model,
+                                char **text_out, size_t *len_out)
+{
+    axb_contract_mod trial;
+    axi_diags ds;
+    axi_node *unit;
+    char *raw = contract_source_read(in, len_out);
+    char *axs;
+    size_t alen = 0;
+    if (!raw) return 1;
+    memset(&trial, 0, sizeof trial);
+    if (axb_contract_v1_parse(raw, *len_out, &trial) == 0) {
+        *model = trial;
+        *text_out = raw;
+        return 0;
+    }
+    axb_contract_mod_free(&trial);
+    axi_diags_init(&ds);
+    unit = axi_parse_unit(raw, *len_out, in, &ds);
+    if (unit && ds.n == 0) axi_type_check(unit, &ds);
+    if (!unit || ds.n > 0) {
+        axi_ast_free(unit);
+        free(raw);
+        return 1;
+    }
+    axs = axi_codegen_contract_v1(unit, &alen);
+    axi_ast_free(unit);
+    free(raw);
+    if (!axs) return 1;
+    memset(model, 0, sizeof *model);
+    if (axb_contract_v1_parse(axs, alen, model) != 0) {
+        free(axs);
+        return 1;
+    }
+    *text_out = axs;
+    *len_out = alen;
+    return 0;
+}
+
 int cmd_seal_contract_signed(const char *in, const char *out_path,
                              const char *signing_key_path)
 {
@@ -1172,7 +1215,7 @@ int cmd_seal_contract_signed(const char *in, const char *out_path,
     uint8_t seed[32];
     uint64_t fuel, budget;
     size_t len = 0;
-    char *src = contract_source_read(in, &len);
+    char *src = NULL;
     uint8_t *body = NULL;
     size_t body_len = 0;
     uint8_t module_root[32];
@@ -1181,9 +1224,9 @@ int cmd_seal_contract_signed(const char *in, const char *out_path,
     int rc = 1;
     memset(&model, 0, sizeof model);
     memset(seed, 0, sizeof seed);
-    if (!src || axb_contract_v1_parse(src, len, &model) != 0) {
-        fprintf(AXI_ERR, "AXI-B025 %s: exact contract-bearing AXS required\n",
-                in ? in : "<missing>");
+    if (contract_load_master(in, &model, &src, &len) != 0) {
+        fprintf(AXI_ERR, "AXI-B025 %s: exact contract-bearing AXS or Axial "
+                "source required\n", in ? in : "<missing>");
         goto done;
     }
     model.seal.present = 1;
@@ -1298,7 +1341,7 @@ int cmd_seal_dist_contract_signed(const char *in, const char *out_path,
     uint64_t fuel, budget;
     uint64_t aggregate_budget = 0, aggregate_fuel = 0;
     size_t len = 0;
-    char *src = contract_source_read(in, &len);
+    char *src = NULL;
     char *ir = NULL;
     size_t ir_len = 0;
     uint8_t *body = NULL;
@@ -1310,9 +1353,9 @@ int cmd_seal_dist_contract_signed(const char *in, const char *out_path,
     memset(&model, 0, sizeof model);
     memset(seed, 0, sizeof seed);
     memset(entries, 0, sizeof entries);
-    if (!src || axb_contract_v1_parse(src, len, &model) != 0) {
-        fprintf(AXI_ERR, "AXI-B025 %s: exact contract-bearing AXS required\n",
-                in ? in : "<missing>");
+    if (contract_load_master(in, &model, &src, &len) != 0) {
+        fprintf(AXI_ERR, "AXI-B025 %s: exact contract-bearing AXS or Axial "
+                "source required\n", in ? in : "<missing>");
         goto done;
     }
     for (i = 0; i < model.body.n; i++) {
