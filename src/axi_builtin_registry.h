@@ -25,5 +25,7 @@
  X("text.len", 1, STR, UNIT, UNIT, U64, CAP_NONE, NULL, 0) \
  X("text.lower", 1, STR, UNIT, UNIT, STR, CAP_NONE, NULL, 0) \
  X("text.slice", 3, STR, U64, U64, STR, CAP_NONE, NULL, 0) \
- X("text.find", 2, STR, STR, UNIT, I64, CAP_NONE, NULL, 0)
+ X("text.find", 2, STR, STR, UNIT, I64, CAP_NONE, NULL, 0) \
+ X("text.rfind", 2, STR, STR, UNIT, I64, CAP_NONE, NULL, 0) \
+ X("math.to_u64", 1, I64, UNIT, UNIT, U64, CAP_NONE, NULL, 0)
 #endif

@@ -51,6 +51,8 @@ enum {
     BUILTIN_TEXT_LOWER,
     BUILTIN_TEXT_SLICE,
     BUILTIN_TEXT_FIND,
+    BUILTIN_TEXT_RFIND,
+    BUILTIN_MATH_TO_U64,
     BUILTIN_COUNT
 };
 /* C99 compile-time count check: the table is the registry plus the sentinel. */
@@ -434,6 +436,39 @@ int axi_builtin_exec_info_cached(const axi_builtin_info *bi, const axi_vval *arg
             out->s = NULL; out->slen = 0;
             return 0;
         }
+    }
+    case BUILTIN_TEXT_RFIND: {
+        int64_t found = -1;
+        uint32_t i, nlen;
+        if (args[0].kind != VB_STR || args[1].kind != VB_STR) {
+            *errmsg = "text.rfind wants (str, str)"; return -1;
+        }
+        nlen = args[1].slen;
+        if (nlen == 0) found = (int64_t)args[0].slen;
+        else if (nlen <= args[0].slen) {
+            for (i = args[0].slen - nlen + 1; i-- > 0;) {
+                if (memcmp(args[0].s + i, args[1].s, nlen) == 0) {
+                    found = (int64_t)i;
+                    break;
+                }
+            }
+        }
+        out->kind = VB_I64;
+        out->bits = (uint64_t)found;
+        out->s = NULL; out->slen = 0;
+        return 0;
+    }
+    case BUILTIN_MATH_TO_U64: {
+        /* Checked widening for index results (find/rfind): negative is a
+         * trap, never a wrap. There is no implicit coercion anywhere. */
+        int64_t v;
+        if (args[0].kind != VB_I64) {
+            *errmsg = "math.to_u64 wants an i64 argument"; return -1;
+        }
+        v = (int64_t)args[0].bits;
+        if (v < 0) { *errmsg = "math.to_u64 of a negative value"; return -1; }
+        out->kind = VB_U64; out->bits = (uint64_t)v;
+        out->s = NULL; out->slen = 0; return 0;
     }
     default:
         break;
