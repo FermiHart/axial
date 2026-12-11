@@ -74,7 +74,9 @@
     {
       "id": "W10",
       "title": "Block I checkpoint audit",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "checkpoint: gate-fast+gate-dist+gate-arena+gate-cli+gate-identity",
+      "evidence": "Block I complete locally: fast 69 PASS, dist PASS, arena PASS (incl node admission tests), cli 53 PASS, identity PASS. Full audit CI on push."
     },
     {
       "id": "W11",
@@ -177,5 +179,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W10"
+  "next": "W11"
 }
