@@ -401,7 +401,8 @@ void axi_grants_init(axi_grants *g)
     memset(g, 0, sizeof *g);
 }
 
-int axi_grants_add(axi_grants *g, const char *name)
+static int axi_grants_add_internal(axi_grants *g, const char *name,
+                                   uint64_t expires_ns)
 {
     size_t l = effect_name_len(name);
     if (axi_grants_verify(g) != 0) return -1;
@@ -410,8 +411,20 @@ int axi_grants_add(axi_grants *g, const char *name)
     for (int i = 0; i < g->n; i++)
         if (strcmp(g->name[i], name) == 0) return -3;
     memcpy(g->name[g->n], name, l + 1);
+    g->expires_ns[g->n] = expires_ns;
     g->n++;
     return 0;
+}
+
+int axi_grants_add(axi_grants *g, const char *name)
+{
+    return axi_grants_add_internal(g, name, 0);
+}
+
+int axi_grants_add_expiring(axi_grants *g, const char *name,
+                            uint64_t expires_ns)
+{
+    return axi_grants_add_internal(g, name, expires_ns);
 }
 
 int axi_grants_has(const axi_grants *g, const char *name)

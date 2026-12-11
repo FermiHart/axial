@@ -94,12 +94,21 @@ typedef struct {
     int      verify_result;
     int      verify_cached;
     uint64_t verify_full_count;
+    /* W01/FENIX: per-slot expiry in monotonic ns (0 = eternal, the
+     * historic behaviour). Enforced at admission (P2-7) and at OP_EFF;
+     * expiry is a ceiling only — an uncalibrated clock fails closed
+     * for slots that carry a TTL. */
+    uint64_t expires_ns[AXI_CAP_MAX];
 } axi_grants;
 
 void axi_grants_init(axi_grants *g);
 /* 0 = ok, -1 = full, -2 = name too long/empty, -3 = duplicate (a grant given
  * twice is an operator who lost track of what they authorised: refuse). */
 int  axi_grants_add(axi_grants *g, const char *name);
+/* Same contract; expires_ns == 0 means eternal. The slot's expiry is
+ * set only on success, alongside the name. */
+int  axi_grants_add_expiring(axi_grants *g, const char *name,
+                             uint64_t expires_ns);
 int  axi_grants_has(const axi_grants *g, const char *name);
 int  axi_grants_verify(const axi_grants *g);
 int  axi_grants_cap_slot(const axi_grants *g, const char *name,

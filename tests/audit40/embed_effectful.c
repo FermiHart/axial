@@ -250,6 +250,43 @@ int main(void)
         setup_fini(&s);
     }
 
+    /* W01 TTL: born-expired grant refuses at admission (named), a
+     * far-future expiry runs normally. */
+    {
+        axi_grants ttl;
+        axi_grants_init(&ttl);
+        CHECK(axi_grants_add_expiring(&ttl, "fs.Read", 1) == 0);
+        CHECK(setup_init(&s, &model));
+        s.resources.now = axi_platform_monotonic_ns; /* real clock here */
+        s.resources.deadline_ns = UINT64_MAX / 2;
+        memset(&out, 0, sizeof out);
+        ok = axi_vm_run_contract_cell_effectful_diag(
+            &model, ci_rd, NULL, 0, &out, 10000, &fuel_used, &ttl,
+            &s.ledger, &s.journal, &s.account, &s.resources, &s.storage,
+            &s.diags);
+        CHECK(ok == 0);
+        CHECK(s.diags.n >= 1 && strcmp(s.diags.d[0].code, "AXI-R007") == 0);
+        CHECK(strstr(s.diags.d[0].msg, "expired") != NULL);
+        CHECK(strcmp(s.diags.d[0].trap_cell, "rd") == 0);
+        CHECK(s.ledger.n == 0);
+        setup_fini(&s);
+
+        axi_grants_init(&ttl);
+        CHECK(axi_grants_add_expiring(&ttl, "fs.Read",
+                                      UINT64_MAX / 2) == 0);
+        CHECK(setup_init(&s, &model));
+        s.resources.now = axi_platform_monotonic_ns;
+        s.resources.deadline_ns = UINT64_MAX / 2;
+        memset(&out, 0, sizeof out);
+        ok = axi_vm_run_contract_cell_effectful_diag(
+            &model, ci_rd, NULL, 0, &out, 10000, &fuel_used, &ttl,
+            &s.ledger, &s.journal, &s.account, &s.resources, &s.storage,
+            &s.diags);
+        CHECK(ok == 1);
+        CHECK(s.ledger.n == 1);
+        setup_fini(&s);
+    }
+
     /* Pure cell through the effectful door; missing context refuses. */
     CHECK(setup_init(&s, &model));
     memset(&out, 0, sizeof out);

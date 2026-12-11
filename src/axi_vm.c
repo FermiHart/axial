@@ -1487,6 +1487,25 @@ dispatch:
                       "authorise it explicitly: axi run … --cap <Name.Verb>");
                 return 0;
             }
+            {   /* W01: TTL enforcement at the last door (a grant may
+                 * expire mid-cell; admission already caught born-expired) */
+                uint32_t slot;
+                if (axi_grants_cap_slot(V->grants, ename, &slot) == 0
+                    && V->grants->expires_ns[slot]) {
+                    int ok2 = 0;
+                    uint64_t now = (V->resources && V->resources->now)
+                        ? V->resources->now(V->resources->clock_opaque, &ok2)
+                        : axi_platform_monotonic_ns(NULL, &ok2);
+                    if (!ok2 || now >= V->grants->expires_ns[slot]) {
+                        char note[96];
+                        snprintf(note, sizeof note,
+                                 "effect '%s' grant expired", ename);
+                        vtrap(V, c, pc, "AXI-R007", note,
+                              "authorise it explicitly: axi run … --cap <Name.Verb>");
+                        return 0;
+                    }
+                }
+            }
             const axi_host_eff *he = axi_host_eff_find(ename);
             if (!he) {
                 vtrap(V, c, pc, "AXI-R014", "granted effect has no host implementation",
@@ -2013,17 +2032,33 @@ static int run_contract_cell_diag_for_invocation(
      * door: no grant set at all still refuses every effect there). */
     if (grants && m->manifest) {
         const axb_manifest *mf = &m->manifest[ci];
+        uint64_t now_ns = 0;
+        int now_ok = 0, any_ttl = 0;
+        for (int i = 0; i < grants->n; i++)
+            if (grants->expires_ns[i]) { any_ttl = 1; break; }
+        if (any_ttl) {
+            if (resources && resources->now)
+                now_ns = resources->now(resources->clock_opaque, &now_ok);
+            if (!now_ok) now_ns = axi_platform_monotonic_ns(NULL, &now_ok);
+        }
         for (uint32_t j = 0; j < mf->ncaps; j++) {
             char capname[AXI_CAPNAME];
             size_t clen = mf->caps[j].len;
+            uint32_t slot;
+            int have, expired;
             if (clen == 0 || clen >= sizeof capname) continue;
             memcpy(capname, mf->caps[j].p, clen);
             capname[clen] = 0;
             if (axb_mod_eff_index(&m->body, capname) < 0) continue;
-            if (!axi_grants_has(grants, capname)) {
+            have = axi_grants_cap_slot(grants, capname, &slot) == 0;
+            expired = have && grants->expires_ns[slot]
+                   && (!now_ok || now_ns >= grants->expires_ns[slot]);
+            if (!have || expired) {
                 char note[128];
                 snprintf(note, sizeof note,
-                         "cell '%s' requires cap '%s' not granted",
+                         expired
+                           ? "cell '%s' requires cap '%s' (grant expired)"
+                           : "cell '%s' requires cap '%s' not granted",
                          m->body.cells[ci].name, capname);
                 vtrap(&V, &m->body.cells[ci], 0, "AXI-R007", note,
                       "authorise it explicitly: axi run … --cap <Name.Verb>");
