@@ -67,12 +67,16 @@
     {
       "id": "W39",
       "title": "Adversarial regression suite II",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (redteam2.test.cjs)",
+      "evidence": "auth bypass, rate flood, sandbox escape, episode tamper, hash-confusion, oversized payload all refuse; suite caught RW /usr bind + socket-destroy 413 bugs, both fixed same wave; 41/41"
     },
     {
       "id": "W40",
       "title": "Block D checkpoint audit",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "checkpoint: Axial gate-fast/dist/arena/identity + full audit CI on push",
+      "evidence": "Block D complete: sandbox, hardening, recorder separation, auth, signed admission wiring, budgets, rate/lockout, grader isolation+custody, adversarial suite II"
     },
     {
       "id": "W41",
@@ -175,5 +179,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W39"
+  "next": "W41"
 }
