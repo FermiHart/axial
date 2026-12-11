@@ -165,7 +165,9 @@
     {
       "id": "W53",
       "title": "Observability",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (observability.test.cjs)",
+      "evidence": "JSON logger + counters wired into request lifecycle/verdicts/sandbox/providers; /metrics admin-only (401 regression caught+fixed); suite 66/66"
     },
     {
       "id": "W54",
@@ -203,5 +205,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W53"
+  "next": "W54"
 }
