@@ -95,7 +95,9 @@
     {
       "id": "W43",
       "title": "Real calibration panel",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (agent.test.cjs)",
+      "evidence": "live panel: mock solves, weak fails, unknown provider recorded as error member; store difficulty fact; suite 48/48"
     },
     {
       "id": "W44",
@@ -183,5 +185,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W43"
+  "next": "W44"
 }
