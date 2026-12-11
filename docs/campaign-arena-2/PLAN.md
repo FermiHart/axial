@@ -6,6 +6,11 @@ Same discipline as ARENA-30: one gated wave per commit, STATUS entries,
 no ungated merges. Minimum shippable cut: mid-Block E (~W48, closed
 beta with real models in sandbox). Full campaign: W31–W60.
 
+Operational rule (2026-12-11): **every wave is committed AND pushed
+immediately** — the working host may restart without warning, so no
+wave may exist only locally. Verify `HEAD == origin/main` in both
+repos before starting a new wave.
+
 Thesis unchanged: the host stays thin muscle; every decision is an
 Axial cell. This phase makes the host safe to expose and gives it real
 brains and a face.
