@@ -130,7 +130,9 @@
     {
       "id": "W48",
       "title": "Closed-beta cut (real models in sandbox)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (beta-cut.test.cjs)",
+      "evidence": ".env.example in sync with code env surface (meta-test), compose/Dockerfile/smoke/BETA checklist landed; closed-beta cut defined"
     },
     {
       "id": "W49",
@@ -193,5 +195,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W48"
+  "next": "W49"
 }
