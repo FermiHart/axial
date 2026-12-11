@@ -91,6 +91,12 @@ if [ ! -e "$FSROOT/written.txt" ]; then ok no-ungranted-mutation; else bad no-un
 expect_value confined-write 'u64 17' "$AXI" run "$TMPD/write.axb" test_fs_write --cap fs.Write --fs-root "$FSROOT" --trusted-key "$PK" --deadline-ms 2000
 if [ "$(cat "$FSROOT/written.txt")" = 'gate test content' ]; then ok written-content; else bad written-content; fi
 
+# Typed spawn v2: child stdout line, then parent u64 1 (its eq matched
+# the structured return captured via --_result-fd).
+expect_ok assemble-spawn-typed "$AXI" asm tests/eff/proc-spawn-typed.axs -o "$TMPD/spawn-typed.axb" --signing-key "$SEED"
+expect_value spawn-typed-result 'u64 42
+u64 1' "$AXI" run "$TMPD/spawn-typed.axb" main --cap proc.Spawn --trusted-key "$PK"
+
 # Use independent public fixture identities for the producer and recorder.
 expect_ok assemble-record "$AXI" asm tests/eff/hello.axs -o "$TMPD/io.axb" --signing-key "$SEED"
 expect_value signed-record 'metal na veiau64 13' "$AXI" run "$TMPD/io.axb" main --cap io.Write --trusted-key "$PK" --record "$TMPD/io.axr" --recorder-key "$RSEED"

@@ -1525,6 +1525,11 @@ dispatch:
                     resource_reserved.output_bytes = 4096u;
                 else if (strcmp(ename, "crypto.Hash") == 0)
                     resource_reserved.output_bytes = 64u;
+                else if (strcmp(ename, "proc.Spawn") == 0 && plen >= 5
+                         && memcmp(pay, "AXS2", 4) == 0
+                         && ((const uint8_t *)pay)[4] == 0)
+                    /* typed spawn: structured return rides result bytes */
+                    resource_reserved.output_bytes = 65546u;
                 if (strcmp(ename, "net.Connect") == 0)
                     resource_reserved.handles = 1;
                 if (strcmp(ename, "proc.Spawn") == 0
@@ -2632,6 +2637,7 @@ typedef struct {
     const char *aer_key_path;
     const char *fs_root_path;
     int fuel_report_fd;
+    int result_fd;
     int fs_root_fd;
     int have_absolute_deadline;
     int have_expected_root;
@@ -2774,6 +2780,7 @@ static cli_options_status cli_contract_options_parse(
     if (!options || argc < 0 || (argc && !argv)) return CLI_OPTIONS_INVALID;
     memset(options, 0, sizeof *options);
     options->fuel_report_fd = -1;
+    options->result_fd = -1;
     options->fs_root_fd = -1;
     options->budget = VM_FUEL_DEFAULT;
     options->mem_budget = VM_MEM_DEFAULT;
@@ -2878,6 +2885,17 @@ static cli_options_status cli_contract_options_parse(
             options->fuel_report_fd = (int)fd;
             continue;
         }
+        if (strcmp(argv[i], "--_result-fd") == 0) {
+            uint64_t fd;
+            if (options->result_fd >= 0 || ++i >= argc
+                    || axi_u64_parse(argv[i], strlen(argv[i]),
+                                     AXI_U64_ZERO_PERMITTED,
+                                     &fd) != AXI_U64_OK
+                    || fd > 2147483647u)
+                return CLI_OPTIONS_INVALID;
+            options->result_fd = (int)fd;
+            continue;
+        }
         if (strcmp(argv[i], "--_deadline-ns") == 0) {
             if (options->have_absolute_deadline || ++i >= argc
                     || axi_u64_parse(argv[i], strlen(argv[i]),
@@ -2969,6 +2987,8 @@ static cli_options_status cli_contract_options_parse(
         return CLI_OPTIONS_INVALID;
     if (options->fs_root_fd >= 0
             && (options->fuel_report_fd < 0 || !options->have_expected_root))
+        return CLI_OPTIONS_INVALID;
+    if (options->result_fd >= 0 && !options->have_expected_root)
         return CLI_OPTIONS_INVALID;
     cli_contract_grants_sort(&options->grants);
     return CLI_OPTIONS_OK;
@@ -3234,7 +3254,7 @@ int cmd_run_contract_trusted(const char *path, const char *cellname,
     size_t fixed_charge = 0, mem_peak = 0;
     uint64_t fuel = 0;
     uint32_t ci, i;
-    int ok, fuel_exhausted = 0, fuel_report_ok = 1;
+    int ok, fuel_exhausted = 0, fuel_report_ok = 1, result_ok = 1;
     int account_ready = 0, fixed_reserved = 0, mem_diag_printed = 0;
     int trace_ready = 0, trace_printed = 0, rc = 1;
     int aer_ready = 0, aer_published = 0;
@@ -3349,13 +3369,26 @@ int cmd_run_contract_trusted(const char *path, const char *cellname,
         fuel_report_ok = 0;
         }
     }
+    if (ok && options.result_fd >= 0) {
+        uint8_t *enc = axi_mem_alloc(&account, 65546u);
+        int enc_len = enc ? axi_spawn_v2_encode_return(&fixed.output, enc,
+                                                       65546u) : -1;
+        if (enc_len < 0
+            || axi_platform_write_all(options.result_fd, enc,
+                                      (size_t)enc_len) != 0) {
+            fprintf(AXI_ERR, "AXI-R011 spawn result could not be written\n");
+            result_ok = 0;
+        }
+        if (enc) axi_mem_free(&account, enc);
+    }
     if (trace_ready && ok) axi_trace_verdict(&fixed.trace, "ok");
     if (trace_ready && (fixed.trace.oom || fixed.trace.steps == 0)) {
         trace_printed = 1;
         (void)cli_contract_trace_print(&fixed.trace);
         goto publish_failure;
     }
-    if (!ok || !fuel_report_ok || fixed.ledger.oom || fixed.journal.oom
+    if (!ok || !fuel_report_ok || !result_ok || fixed.ledger.oom
+            || fixed.journal.oom
             || fixed.replay.oom
             || axi_effect_journal_verify(&fixed.journal) != 0)
         goto publish_failure;

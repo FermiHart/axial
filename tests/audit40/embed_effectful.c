@@ -269,6 +269,35 @@ int main(void)
     CHECK(s.diags.n >= 1 && strcmp(s.diags.d[0].code, "AXI-E001") == 0);
     setup_fini(&s);
 
+    /* Spawn v2 grammar: parse + encode roundtrip (P2-8 core). */
+    {
+        static const char payload[] =
+            "AXS2\0child_mix\0" "2\0" "axchild\0" "2\0"
+            "1" "0000000000000029" "\0" "52:go" "\0";
+        axi_spawn_v2 req;
+        axi_vval rv;
+        uint8_t enc[64];
+        int enc_len;
+        CHECK(axi_spawn_v2_parse(payload, sizeof payload - 1, &req) == 0);
+        CHECK(req.cell_len == 9 && memcmp(req.cell, "child_mix", 9) == 0);
+        CHECK(req.module_kind == 2 && req.module_len == 7);
+        CHECK(req.nargs == 2);
+        CHECK(req.args[0].kind == VB_U64 && req.args[0].bits == 41);
+        CHECK(req.args[1].kind == VB_STR && req.args[1].slen == 2
+              && memcmp(req.args[1].s, "go", 2) == 0);
+        memset(&rv, 0, sizeof rv);
+        rv.kind = VB_STR; rv.s = "go"; rv.slen = 2;
+        enc_len = axi_spawn_v2_encode_return(&rv, enc, sizeof enc);
+        CHECK(enc_len == 6 && memcmp(enc, "52:go\0", 6) == 0);
+        rv.kind = VB_U64; rv.bits = 42; rv.s = NULL; rv.slen = 0;
+        enc_len = axi_spawn_v2_encode_return(&rv, enc, sizeof enc);
+        CHECK(enc_len == 18
+              && memcmp(enc, "1" "000000000000002a" "\0", 18) == 0);
+        CHECK(axi_spawn_v2_parse(
+                  "AXS2\0x\0" "0\0" "0\0" "junk",
+                  sizeof("AXS2\0x\0" "0\0" "0\0" "junk") - 1, &req) != 0);
+    }
+
     remove("embed-effectful.tmp");
     axb_contract_mod_free(&model);
     printf("audit embed_effectful: %u checks PASS\n", checks);

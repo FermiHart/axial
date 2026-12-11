@@ -56,6 +56,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include "axi_bc.h"
+#include "axi_builtin.h" /* axi_vval (spawn v2 args below) */
 #include "axi_mem_account.h"
 #include "axi_replay.h"
 #include "axi_resource_envelope.h"
@@ -192,6 +193,30 @@ int axi_effect_journal_verify(const axi_effect_journal *J);
 /* Canonical, injection-safe evidence. Returns nonzero on invalid journal or
  * output failure. */
 int axi_effect_journal_fprint(const axi_effect_journal *J, FILE *out);
+
+/* ---- proc.Spawn typed payload v2 (P2-8) ----------------------------------
+ * Text-safe framing inside the usual str payload (no new opcode):
+ *   "AXS2\0" cell "\0" modkind "\0" [modseg "\0"] nargs "\0" arg*
+ *   modkind '0' same module | '1' inline .axb bytes | '2' store tip name
+ *   arg: '1' u64 / '2' i64 / '3' f64 as 16 hex of the bits, '4' bool as
+ *   '0'/'1', '5' str / '6' bytes / '7' json as <len> ':' raw bytes; every
+ *   field is NUL-terminated. String args borrow the payload buffer.
+ * Returns encode one value in the same grammar ('0' unit, '8' err as
+ * <atom_len> ':' atom <payload_len> ':' payload) plus the terminator. */
+typedef struct {
+    const char *cell;
+    size_t cell_len;
+    uint8_t module_kind;        /* 0 same module, 1 inline, 2 tip name */
+    const uint8_t *module;      /* kind bytes (1) or tip name (2) */
+    size_t module_len;
+    uint8_t nargs;
+    axi_vval args[16];
+} axi_spawn_v2;
+
+int axi_spawn_v2_parse(const void *buf, size_t len, axi_spawn_v2 *out);
+/* Encoded length including the trailing NUL, or -1 (unsupported kind
+ * such as union/cap, or cap too small). */
+int axi_spawn_v2_encode_return(const axi_vval *v, uint8_t *buf, size_t cap);
 
 void axi_ledger_init(axi_ledger *L, const uint8_t mod_hash[32]);
 /* The account must outlive the ledger. NULL preserves the legacy path. */

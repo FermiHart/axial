@@ -526,6 +526,238 @@ static int replay_scalar_result(const uint8_t bytes[8], long *out)
     return 1;
 }
 
+/* ---- proc.Spawn typed payload v2: parse/encode (see axi_effect.h) ---- */
+
+static int sp2_dec_nul(const uint8_t *b, size_t len, size_t *off,
+                       uint64_t max, uint64_t *out)
+{
+    uint64_t v = 0;
+    size_t start = *off;
+    while (*off < len && b[*off] >= '0' && b[*off] <= '9') {
+        unsigned digit = (unsigned)(b[*off] - '0');
+        if (v > (UINT64_MAX - digit) / 10u) return -1;
+        v = v * 10u + digit;
+        (*off)++;
+    }
+    if (*off == start || *off >= len || b[*off] != 0 || v > max) return -1;
+    (*off)++;
+    *out = v;
+    return 0;
+}
+
+static int sp2_dec_colon(const uint8_t *b, size_t len, size_t *off,
+                         uint64_t max, uint64_t *out)
+{
+    uint64_t v = 0;
+    size_t start = *off;
+    while (*off < len && b[*off] >= '0' && b[*off] <= '9') {
+        unsigned digit = (unsigned)(b[*off] - '0');
+        if (v > (UINT64_MAX - digit) / 10u) return -1;
+        v = v * 10u + digit;
+        (*off)++;
+    }
+    if (*off == start || *off >= len || b[*off] != ':' || v > max) return -1;
+    (*off)++;
+    *out = v;
+    return 0;
+}
+
+static int sp2_hex16(const uint8_t *b, size_t len, size_t *off, uint64_t *out)
+{
+    uint64_t v = 0;
+    int i;
+    if (*off + 16 > len) return -1;
+    for (i = 0; i < 16; i++) {
+        uint8_t c = b[*off + (size_t)i];
+        unsigned d;
+        if (c >= '0' && c <= '9') d = (unsigned)(c - '0');
+        else if (c >= 'a' && c <= 'f') d = (unsigned)(c - 'a') + 10u;
+        else if (c >= 'A' && c <= 'F') d = (unsigned)(c - 'A') + 10u;
+        else return -1;
+        v = (v << 4) | d;
+    }
+    *off += 16;
+    *out = v;
+    return 0;
+}
+
+int axi_spawn_v2_parse(const void *buf, size_t len, axi_spawn_v2 *out)
+{
+    const uint8_t *b = buf;
+    size_t off = 0, start;
+    uint64_t v;
+    uint8_t i;
+
+    if (!buf || !out) return -1;
+    memset(out, 0, sizeof *out);
+    if (len < 6 || memcmp(b, "AXS2", 4) != 0 || b[4] != 0) return -1;
+    off = 5;
+    start = off;
+    while (off < len && b[off]) off++;
+    if (off >= len || off == start || off - start > 255) return -1;
+    out->cell = (const char *)b + start;
+    out->cell_len = off - start;
+    off++;
+    if (off + 1 >= len || b[off] < '0' || b[off] > '2' || b[off + 1] != 0)
+        return -1;
+    out->module_kind = (uint8_t)(b[off] - '0');
+    off += 2;
+    if (out->module_kind == 1) {
+        if (sp2_dec_nul(b, len, &off, AXI_REPLAY_BIG_MAX, &v) != 0)
+            return -1;
+        if (v > len - off) return -1;
+        out->module = b + off;
+        out->module_len = (size_t)v;
+        off += (size_t)v;
+        if (off >= len || b[off] != 0) return -1;
+        off++;
+    } else if (out->module_kind == 2) {
+        start = off;
+        while (off < len && b[off]) off++;
+        if (off >= len || off == start || off - start > 63) return -1;
+        out->module = b + start;
+        out->module_len = off - start;
+        off++;
+    }
+    if (sp2_dec_nul(b, len, &off, 16, &v) != 0) return -1;
+    out->nargs = (uint8_t)v;
+    for (i = 0; i < out->nargs; i++) {
+        axi_vval *a = &out->args[i];
+        uint8_t kind;
+        if (off >= len) return -1;
+        kind = b[off++];
+        memset(a, 0, sizeof *a);
+        switch (kind) {
+        case '1':
+            if (sp2_hex16(b, len, &off, &a->bits) != 0) return -1;
+            a->kind = VB_U64;
+            break;
+        case '2':
+            if (sp2_hex16(b, len, &off, &a->bits) != 0) return -1;
+            a->kind = VB_I64;
+            break;
+        case '3':
+            if (sp2_hex16(b, len, &off, &a->bits) != 0) return -1;
+            a->kind = VB_F64;
+            break;
+        case '4':
+            if (off >= len || (b[off] != '0' && b[off] != '1')) return -1;
+            a->kind = VB_BOOL;
+            a->bits = (uint64_t)(b[off++] - '0');
+            break;
+        case '5':
+        case '6':
+        case '7': {
+            uint64_t blen;
+            if (sp2_dec_colon(b, len, &off, AXI_REPLAY_BIG_MAX, &blen) != 0)
+                return -1;
+            if (blen > len - off) return -1;
+            a->kind = kind == '6' ? VB_BYTES : VB_STR;
+            a->s = (const char *)b + off;
+            a->slen = (uint32_t)blen;
+            off += (size_t)blen;
+            break;
+        }
+        default:
+            return -1;
+        }
+        if (off >= len || b[off] != 0) return -1;
+        off++;
+    }
+    return off == len ? 0 : -1;
+}
+
+static int sp2_putc(uint8_t *buf, size_t cap, size_t *off, uint8_t c)
+{
+    if (*off >= cap) return -1;
+    buf[(*off)++] = c;
+    return 0;
+}
+
+static int sp2_put_hex16(uint8_t *buf, size_t cap, size_t *off, uint64_t v)
+{
+    static const char hexd[] = "0123456789abcdef";
+    int i;
+    for (i = 15; i >= 0; i--)
+        if (sp2_putc(buf, cap, off, (uint8_t)hexd[(v >> (4 * i)) & 15]) != 0)
+            return -1;
+    return 0;
+}
+
+static int sp2_put_dec(uint8_t *buf, size_t cap, size_t *off, uint64_t v)
+{
+    char tmp[20];
+    int n = 0;
+    if (v == 0) return sp2_putc(buf, cap, off, '0');
+    while (v) {
+        tmp[n++] = (char)('0' + v % 10u);
+        v /= 10u;
+    }
+    while (n > 0)
+        if (sp2_putc(buf, cap, off, (uint8_t)tmp[--n]) != 0) return -1;
+    return 0;
+}
+
+static int sp2_put_bytes(uint8_t *buf, size_t cap, size_t *off,
+                         const void *src, size_t n)
+{
+    if (n > cap - *off) return -1;
+    if (n) memcpy(buf + *off, src, n);
+    *off += n;
+    return 0;
+}
+
+int axi_spawn_v2_encode_return(const axi_vval *v, uint8_t *buf, size_t cap)
+{
+    size_t off = 0;
+
+    if (!v || !buf || cap < 2) return -1;
+    switch (v->kind) {
+    case VB_U64:
+        if (sp2_putc(buf, cap, &off, '1') != 0
+            || sp2_put_hex16(buf, cap, &off, v->bits) != 0) return -1;
+        break;
+    case VB_I64:
+        if (sp2_putc(buf, cap, &off, '2') != 0
+            || sp2_put_hex16(buf, cap, &off, v->bits) != 0) return -1;
+        break;
+    case VB_F64:
+        if (sp2_putc(buf, cap, &off, '3') != 0
+            || sp2_put_hex16(buf, cap, &off, v->bits) != 0) return -1;
+        break;
+    case VB_BOOL:
+        if (sp2_putc(buf, cap, &off, '4') != 0
+            || sp2_putc(buf, cap, &off, v->bits ? '1' : '0') != 0) return -1;
+        break;
+    case VB_UNIT:
+        if (sp2_putc(buf, cap, &off, '0') != 0
+            || sp2_put_dec(buf, cap, &off, 0) != 0
+            || sp2_putc(buf, cap, &off, ':') != 0) return -1;
+        break;
+    case VB_STR:
+    case VB_BYTES:
+        if (sp2_putc(buf, cap, &off, v->kind == VB_BYTES ? '6' : '5') != 0
+            || sp2_put_dec(buf, cap, &off, v->slen) != 0
+            || sp2_putc(buf, cap, &off, ':') != 0
+            || sp2_put_bytes(buf, cap, &off, v->s, v->slen) != 0) return -1;
+        break;
+    case VB_ERR:
+        if (!v->atom && v->atom_len) return -1;
+        if (sp2_putc(buf, cap, &off, '8') != 0
+            || sp2_put_dec(buf, cap, &off, v->atom_len) != 0
+            || sp2_putc(buf, cap, &off, ':') != 0
+            || sp2_put_bytes(buf, cap, &off, v->atom, v->atom_len) != 0
+            || sp2_put_dec(buf, cap, &off, v->slen) != 0
+            || sp2_putc(buf, cap, &off, ':') != 0
+            || sp2_put_bytes(buf, cap, &off, v->s, v->slen) != 0) return -1;
+        break;
+    default:
+        return -1;
+    }
+    if (sp2_putc(buf, cap, &off, 0) != 0) return -1;
+    return (int)off;
+}
+
 static long axi_eff_dispatch(const axi_host_eff_ctx *ctx, const void *buf, size_t len,
                              const char *cap,
                              long (*real)(const axi_host_eff_ctx *, const void *, size_t))

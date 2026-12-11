@@ -494,12 +494,141 @@ long axi_host_crypto_hash(const axi_host_eff_ctx *ctx, const void *buf, size_t l
 }
 
 /* ---- proc.Spawn ---------------------------------------------------------- */
+
+/* Flatten grants for the platform layer without dropping authority. */
+static int spawn_flatten_grants(const axi_host_eff_ctx *ctx,
+                                char *out, size_t cap)
+{
+    size_t off = 0;
+    memset(out, 0, cap);
+    if (!ctx->grants || ctx->grants->n == 0) return 1;
+    for (int i = 0; i < ctx->grants->n; i++) {
+        size_t glen = strlen(ctx->grants->name[i]);
+        size_t need = glen + (i ? 1u : 0u);
+        if (need >= cap - off) return 0;
+        if (i) out[off++] = '|';
+        memcpy(out + off, ctx->grants->name[i], glen);
+        off += glen;
+    }
+    return 1;
+}
+
+/* Typed spawn (v2): same-module only on POSIX (the child CLI pins the
+ * parent module root, INV-490 family); cross-module addressing is a
+ * nuIA in-process capability. Args are forwarded as typed texts and
+ * the structured return is captured via --_result-fd. */
+static long axi_host_proc_spawn_v2(const axi_host_eff_ctx *ctx,
+                                   const void *buf, size_t len)
+{
+    axi_proc_grants_scratch grants_buf;
+    axi_spawn_v2 req;
+    char *texts[16] = {0};
+    char cellbuf[AXI_PROC_CELL_CAP];
+    uint8_t *ret_buf = NULL;
+    size_t scratch = 0, enc_len = 0;
+    uint64_t child_used = 0, remaining;
+    axi_resource_vector child_resources = {0};
+    long rc = -1;
+    int reserved = 0;
+    uint32_t i;
+
+    if (!ctx || !ctx->m || !ctx->mod_path || !ctx->fuel_used
+        || !ctx->fuel_exhausted || !ctx->resources || !ctx->account
+        || (ctx->grants && axi_grants_verify(ctx->grants) != 0))
+        return -1;
+    if (axi_spawn_v2_parse(buf, len, &req) != 0) return -1;
+    if (req.module_kind != 0) return -1; /* POSIX: same-module only */
+    if (req.cell_len >= sizeof cellbuf) return -1;
+    memcpy(cellbuf, req.cell, req.cell_len);
+    cellbuf[req.cell_len] = '\0';
+    if (*ctx->fuel_used > ctx->fuel_budget) {
+        *ctx->fuel_exhausted = 1;
+        return -1;
+    }
+    remaining = ctx->fuel_budget - *ctx->fuel_used;
+    if (remaining == 0) { *ctx->fuel_exhausted = 1; return -1; }
+    if (axi_host_eff_scratch_bytes("proc.Spawn", &scratch) != 0
+        || !host_scratch_reserve(ctx, scratch)) return -1;
+    reserved = 1;
+    if (!spawn_flatten_grants(ctx, grants_buf, sizeof grants_buf)) goto done;
+    for (i = 0; i < req.nargs; i++) {
+        const axi_vval *a = &req.args[i];
+        char tmp[64];
+        const char *text = NULL;
+        size_t text_len = 0;
+        switch (a->kind) {
+        case VB_U64:
+            text_len = (size_t)snprintf(tmp, sizeof tmp, "%llu",
+                                        (unsigned long long)a->bits);
+            text = tmp;
+            break;
+        case VB_I64:
+            text_len = (size_t)snprintf(tmp, sizeof tmp, "%lld",
+                                        (long long)(int64_t)a->bits);
+            text = tmp;
+            break;
+        case VB_F64:
+            text_len = (size_t)snprintf(tmp, sizeof tmp, "%016llx",
+                                        (unsigned long long)a->bits);
+            text = tmp;
+            break;
+        case VB_BOOL:
+            text = a->bits ? "true" : "false";
+            text_len = strlen(text);
+            break;
+        case VB_STR:
+        case VB_BYTES:
+            if (a->slen && memchr(a->s, '\0', a->slen)) goto done;
+            text = a->s;
+            text_len = a->slen;
+            break;
+        default:
+            goto done;
+        }
+        texts[i] = axi_mem_alloc(ctx->account, text_len + 1);
+        if (!texts[i]) goto done;
+        memcpy(texts[i], text, text_len);
+        texts[i][text_len] = '\0';
+    }
+    ret_buf = axi_resource_output_alloc(ctx->resources, ctx->account,
+                                        65546u);
+    if (!ret_buf) goto done;
+    rc = axi_platform_spawn(ctx->mod_path, ctx->m->root,
+                            ctx->trusted_key_path, cellbuf,
+                            (const char *const *)texts, req.nargs,
+                            remaining,
+                            grants_buf[0] ? grants_buf : NULL,
+                            ctx->resources,
+                            &child_used, &child_resources,
+                            ctx->fuel_exhausted,
+                            ret_buf, 65546u, &enc_len);
+    if (ctx->resources
+        && axi_resource_absorb_child(ctx->resources, &child_resources)
+           != AXI_RESOURCE_OK)
+        rc = -1;
+    *ctx->fuel_used += child_used;
+    if (rc == 0) {
+        ((axi_host_eff_ctx *)ctx)->result = ret_buf;
+        ((axi_host_eff_ctx *)ctx)->result_len = enc_len;
+        ((axi_host_eff_ctx *)ctx)->has_result = 1;
+        rc = (long)enc_len;
+    }
+done:
+    for (i = 0; i < req.nargs; i++)
+        if (texts[i]) axi_mem_free(ctx->account, texts[i]);
+    if (reserved && !host_scratch_release(ctx, scratch)) return -1;
+    return rc;
+}
+
 long axi_host_proc_spawn(const axi_host_eff_ctx *ctx, const void *buf, size_t len)
 {
     axi_proc_cell_scratch cell;
     axi_proc_grants_scratch grants_buf;
     size_t scratch;
     long rc = -1;
+    if (buf && len >= 5 && memcmp(buf, "AXS2", 4) == 0
+        && ((const uint8_t *)buf)[4] == 0)
+        return axi_host_proc_spawn_v2(ctx, buf, len);
     if (!ctx || !ctx->m || !ctx->mod_path || !ctx->fuel_used || !ctx->fuel_exhausted
             || (!buf && len)
             || (ctx->grants && axi_grants_verify(ctx->grants) != 0))
@@ -524,19 +653,8 @@ long axi_host_proc_spawn(const axi_host_eff_ctx *ctx, const void *buf, size_t le
     memcpy(cell, buf, cell_len);
     cell[cell_len] = '\0';
 
-    /* Flatten grants for the platform layer without dropping authority. */
-    memset(grants_buf, 0, sizeof grants_buf);
-    if (ctx->grants && ctx->grants->n > 0) {
-        size_t off = 0;
-        for (int i = 0; i < ctx->grants->n; i++) {
-            size_t glen = strlen(ctx->grants->name[i]);
-            size_t need = glen + (i ? 1u : 0u);
-            if (need >= sizeof grants_buf - off) goto done;
-            if (i) grants_buf[off++] = '|';
-            memcpy(grants_buf + off, ctx->grants->name[i], glen);
-            off += glen;
-        }
-    }
+    if (!spawn_flatten_grants(ctx, grants_buf, sizeof grants_buf))
+        goto done;
 
     const char *args = p ? p + 1 : NULL;
     size_t args_len = p ? len - cell_len - 1 : 0;
@@ -548,14 +666,30 @@ long axi_host_proc_spawn(const axi_host_eff_ctx *ctx, const void *buf, size_t le
     }
     uint64_t child_used = 0;
     axi_resource_vector child_resources = {0};
+    char *acopy = NULL;
+    const char *child_argv2[16];
+    uint32_t na = 0;
+    if (args_len > 0) {
+        acopy = axi_malloc(args_len + 1);
+        if (!acopy) goto done;
+        memcpy(acopy, args, args_len);
+        acopy[args_len] = '\0';
+        child_argv2[na++] = acopy;
+        for (size_t i = 0; i < args_len; i++)
+            if (acopy[i] == '|') {
+                acopy[i] = '\0';
+                child_argv2[na++] = acopy + i + 1;
+            }
+    }
     /* INV-289 / AXI-INV-084; INV-290 / AXI-INV-085. */
     rc = axi_platform_spawn(ctx->mod_path, ctx->m->root,
                             ctx->trusted_key_path, cell,
-                            args, args_len, remaining,
+                            child_argv2, na, remaining,
                              grants_buf[0] ? grants_buf : NULL,
                              ctx->resources,
                              &child_used, &child_resources,
-                             ctx->fuel_exhausted);
+                             ctx->fuel_exhausted, NULL, 0, NULL);
+    free(acopy);
     if (ctx->resources
             && axi_resource_absorb_child(ctx->resources, &child_resources)
                != AXI_RESOURCE_OK)
@@ -569,17 +703,22 @@ done:
 /* ---- platform spawn primitive (POSIX) ----------------------------------- */
 int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
                        const char *trusted_key_path,
-                       const char *cell, const char *args, size_t args_len,
+                       const char *cell,
+                       const char *const *child_args, uint32_t nchild_args,
                        uint64_t fuel,
                        const char *grants,
                        const axi_resource_envelope *resources,
                        uint64_t *fuel_used_out,
                        axi_resource_vector *resources_used_out,
-                       int *fuel_exhausted)
+                       int *fuel_exhausted,
+                       uint8_t *result_buf, size_t result_cap,
+                       size_t *result_len_out)
 {
     if (!mod_path || !mod_root || !trusted_key_path || !*trusted_key_path
-            || !cell || !fuel_used_out || !fuel_exhausted)
+            || !cell || !fuel_used_out || !fuel_exhausted
+            || (result_buf && !result_len_out))
         return -1;
+    if (result_len_out) *result_len_out = 0;
     *fuel_used_out = 0;
     if (resources_used_out) memset(resources_used_out, 0, sizeof *resources_used_out);
     *fuel_exhausted = 0;
@@ -603,13 +742,23 @@ int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
     }
 
     int pipefd[2];
+    int resultfd[2] = {-1, -1};
     if (pipe(pipefd) != 0) return -1;
+    if (result_buf && pipe(resultfd) != 0) {
+        close(pipefd[0]); close(pipefd[1]);
+        return -1;
+    }
 
     pid_t pid = fork();
-    if (pid < 0) { close(pipefd[0]); close(pipefd[1]); return -1; }
+    if (pid < 0) {
+        close(pipefd[0]); close(pipefd[1]);
+        if (resultfd[0] >= 0) { close(resultfd[0]); close(resultfd[1]); }
+        return -1;
+    }
 
     if (pid == 0) {
         close(pipefd[0]);
+        if (resultfd[0] >= 0) close(resultfd[0]);
         char fuel_str[32];
         snprintf(fuel_str, sizeof fuel_str, "%llu", (unsigned long long)fuel);
         char fd_str[16];
@@ -624,6 +773,7 @@ int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
         char calls_str[32], input_str[32], output_str[32];
         char handles_str[32], children_str[32], deadline_str[32];
         char root_fd_str[16];
+        char result_fd_str[16];
         axi_proc_child_argv_scratch child_argv;
         int argc = 0;
         child_argv[argc++] = (char *)"axi";
@@ -640,6 +790,11 @@ int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
         child_argv[argc++] = fd_str;
         child_argv[argc++] = (char *)"--_module-root";
         child_argv[argc++] = root_hex;
+        if (result_buf) {
+            snprintf(result_fd_str, sizeof result_fd_str, "%d", resultfd[1]);
+            child_argv[argc++] = (char *)"--_result-fd";
+            child_argv[argc++] = result_fd_str;
+        }
         if (resources) {
 #define CHILD_LIMIT(option, value, storage) \
             snprintf(storage, sizeof storage, "%llu", (unsigned long long)(value)); \
@@ -676,19 +831,13 @@ int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
             }
         }
 
-        if (args_len > 0) {
-            char *acopy = axi_malloc(args_len + 1);
-            if (!acopy) _exit(126);
-            memcpy(acopy, args, args_len);
-            acopy[args_len] = '\0';
-            char *tok = strtok(acopy, "|");
+        if (nchild_args > 0) {
             /* Child data starts after the runner option boundary.
              * INV-284 / AXI-INV-079. */
             child_argv[argc++] = (char *)"--";
-            while (tok) {
+            for (uint32_t i = 0; i < nchild_args; i++) {
                 if (argc + 1 >= AXI_PROC_CHILD_ARGV_CAP) _exit(126);
-                child_argv[argc++] = tok;
-                tok = strtok(NULL, "|");
+                child_argv[argc++] = (char *)child_args[i];
             }
         }
         child_argv[argc] = NULL;
@@ -698,17 +847,25 @@ int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
     }
 
     close(pipefd[1]);
+    if (resultfd[1] >= 0) close(resultfd[1]);
     int status = 0;
-    /* INV-291 / AXI-INV-086: an unknown child status is never success. */
+    char fuel_buf[192];
+    size_t report_len = 0, result_acc = 0;
+    ssize_t n = 0;
+    int result_overflow = 0;
+    /* INV-291 / AXI-INV-086: an unknown child status is never success.
+     * Both pipes drain while waiting: a structured result can exceed
+     * pipe capacity, and a blocking waitpid would deadlock against a
+     * child writing it. */
     for (;;) {
-        pid_t waited = waitpid(pid, &status, resources ? WNOHANG : 0);
+        pid_t waited = waitpid(pid, &status, WNOHANG);
         if (waited == pid) break;
         if (waited < 0 && errno != EINTR) {
             close(pipefd[0]);
+            if (resultfd[0] >= 0) close(resultfd[0]);
             return -1;
         }
         if (resources) {
-            struct timespec pause = {0, 1000000};
             axi_resource_envelope *mutable_resources =
                 (axi_resource_envelope *)resources;
             if (axi_resource_check_deadline(mutable_resources)
@@ -716,21 +873,88 @@ int axi_platform_spawn(const char *mod_path, const uint8_t mod_root[32],
                 (void)kill(pid, SIGKILL);
                 while (waitpid(pid, &status, 0) < 0 && errno == EINTR) {}
                 close(pipefd[0]);
+                if (resultfd[0] >= 0) close(resultfd[0]);
                 return -1;
             }
-            (void)nanosleep(&pause, NULL);
+        }
+        {
+            struct pollfd pfds[2];
+            int nfds = 1;
+            pfds[0].fd = pipefd[0];
+            pfds[0].events = POLLIN;
+            pfds[0].revents = 0;
+            if (resultfd[0] >= 0) {
+                pfds[1].fd = resultfd[0];
+                pfds[1].events = POLLIN;
+                pfds[1].revents = 0;
+                nfds = 2;
+            }
+            if (poll(pfds, nfds, 1) > 0) {
+                if (pfds[0].revents & POLLIN) {
+                    if (report_len < sizeof fuel_buf) {
+                        ssize_t got = read(pipefd[0],
+                                           fuel_buf + report_len,
+                                           sizeof fuel_buf - report_len);
+                        if (got > 0) report_len += (size_t)got;
+                    } else {
+                        char sink[64];
+                        if (read(pipefd[0], sink, sizeof sink) < 0) { /* drain */ }
+                    }
+                }
+                if (nfds == 2 && (pfds[1].revents & POLLIN)) {
+                    uint8_t sink[4096];
+                    if (result_acc < result_cap) {
+                        size_t space = result_cap - result_acc;
+                        ssize_t got = read(resultfd[0],
+                                           result_buf + result_acc,
+                                           space < sizeof sink
+                                             ? space : sizeof sink);
+                        if (got > 0) result_acc += (size_t)got;
+                    } else {
+                        ssize_t got = read(resultfd[0], sink, sizeof sink);
+                        if (got > 0) result_overflow = 1;
+                    }
+                }
+            } else {
+                struct timespec pause = {0, 1000000};
+                (void)nanosleep(&pause, NULL);
+            }
         }
     }
 
-    char fuel_buf[192];
-    size_t report_len = 0;
-    ssize_t n;
+    /* Child exited: its write ends are closed, drains reach EOF. */
     do {
         n = read(pipefd[0], fuel_buf + report_len,
                  sizeof fuel_buf - report_len);
         if (n > 0) report_len += (size_t)n;
-    } while ((n > 0 && report_len < sizeof fuel_buf) || (n < 0 && errno == EINTR));
+        else if (n < 0 && errno == EINTR) continue;
+        else if (n < 0) break;
+    } while (n > 0 && report_len < sizeof fuel_buf);
+    while (n > 0) { /* fuel overflow: drain, framing check below fails */
+        char sink[64];
+        n = read(pipefd[0], sink, sizeof sink);
+        if (n < 0 && errno == EINTR) continue;
+        break;
+    }
     close(pipefd[0]);
+    if (resultfd[0] >= 0) {
+        uint8_t sink[4096];
+        ssize_t got;
+        do {
+            if (result_acc < result_cap) {
+                size_t space = result_cap - result_acc;
+                got = read(resultfd[0], result_buf + result_acc,
+                           space < sizeof sink ? space : sizeof sink);
+                if (got > 0) result_acc += (size_t)got;
+            } else {
+                got = read(resultfd[0], sink, sizeof sink);
+                if (got > 0) result_overflow = 1;
+            }
+        } while (got > 0 || (got < 0 && errno == EINTR));
+        close(resultfd[0]);
+        if (result_overflow || result_acc == 0) goto malformed_report;
+        *result_len_out = result_acc;
+    }
 
     if (n == 0 && report_len > 0 && report_len < sizeof fuel_buf) {
         uint64_t fields[7];
@@ -796,6 +1020,19 @@ int axi_platform_report_fuel(int fd, uint64_t fuel_used, int fuel_exhausted,
     size_t off = 0;
     while (off < (size_t)n) {
         ssize_t wrote = write(fd, buf + off, (size_t)n - off);
+        if (wrote < 0 && errno == EINTR) continue;
+        if (wrote <= 0) return -1;
+        off += (size_t)wrote;
+    }
+    return 0;
+}
+
+int axi_platform_write_all(int fd, const void *buf, size_t len)
+{
+    size_t off = 0;
+    if (fd < 0 || (!buf && len)) return -1;
+    while (off < len) {
+        ssize_t wrote = write(fd, (const char *)buf + off, len - off);
         if (wrote < 0 && errno == EINTR) continue;
         if (wrote <= 0) return -1;
         off += (size_t)wrote;
