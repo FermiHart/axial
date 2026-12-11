@@ -172,7 +172,9 @@
     {
       "id": "W54",
       "title": "Economy beta (credits/bounties/ledger)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (economy.test.cjs)",
+      "evidence": "credits gate submits (403), executed attempts debit ledger, settled duel pays creator bounty; balance endpoint; suite 67/67"
     },
     {
       "id": "W55",
@@ -205,5 +207,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W54"
+  "next": "W55"
 }
