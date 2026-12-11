@@ -39,7 +39,9 @@
     {
       "id": "W05",
       "title": "mask_within native validator cell",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-arena",
+      "evidence": "mask_within cell (bits.and/bits.not) executes: equal=true, excess=false, empty=true"
     },
     {
       "id": "W06",
@@ -167,5 +169,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W05"
+  "next": "W06"
 }

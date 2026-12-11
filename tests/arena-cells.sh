@@ -27,7 +27,7 @@ fail() { echo "arena-cells: FAIL: $1" >&2; exit 1; }
 # Native door: every control cell passes the full check ladder.
 for cell in examples/arena/admit_challenge.axi examples/arena/grant_duel.axi \
             examples/arena/grade_settle.axi examples/arena/cap_mask.axi \
-            examples/arena/duel_budget_fits.axi; do
+            examples/arena/duel_budget_fits.axi examples/arena/mask_within.axi; do
     "$AXI_REAL" check "$cell" >/dev/null 2>&1 || fail "axi check refused $cell"
 done
 
@@ -91,5 +91,13 @@ EOF
     || fail "budget fits_product (within cap)"
 [ "$("$AXI_REAL" run "$TMPD/budget.axb" duel_budget_fits 1000 3 2000 --trusted-key "$PUB")" = "bool false" ] \
     || fail "budget fits_product (over cap)"
+"$AXI_REAL" compile examples/arena/mask_within.axi -o "$TMPD/mask.axb" \
+    --signing-key "$SEED" >/dev/null 2>&1 || fail "mask_within compile failed"
+[ "$("$AXI_REAL" run "$TMPD/mask.axb" mask_within 3 3 --trusted-key "$PUB")" = "bool true" ] \
+    || fail "mask_within equal masks"
+[ "$("$AXI_REAL" run "$TMPD/mask.axb" mask_within 31 3 --trusted-key "$PUB")" = "bool false" ] \
+    || fail "mask_within excess bits outside allowed"
+[ "$("$AXI_REAL" run "$TMPD/mask.axb" mask_within 0 0 --trusted-key "$PUB")" = "bool true" ] \
+    || fail "mask_within empty mask"
 
 printf '%s\n' "arena-cells: PASS (check + portable verdicts + native mask/budget execution)"
