@@ -102,7 +102,9 @@
     {
       "id": "W44",
       "title": "Frontend: live arena view",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (frontend.test.cjs)",
+      "evidence": "index shell + static serving with traversal guard + sanitized /duels list; suite 51/51"
     },
     {
       "id": "W45",
@@ -185,5 +187,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W44"
+  "next": "W45"
 }
