@@ -539,7 +539,7 @@ static long axi_eff_dispatch(const axi_host_eff_ctx *ctx, const void *buf, size_
     if (mode == AXI_REPLAY_REPLAY) {
         uint8_t *rbuf;
         uint8_t *rdig;
-        size_t rlen = 1024u;
+        size_t rlen = 0;
         uint64_t fuel_used = 0;
         uint64_t rec_nbytes = 0;
         int has_rec = 0, has_str = 0;
@@ -549,7 +549,20 @@ static long axi_eff_dispatch(const axi_host_eff_ctx *ctx, const void *buf, size_
         if (journal && axi_effect_journal_begin(journal, cap, cell, buf, len,
                                                  &attempt) != 0) return -1;
         if (!effect_deadline_allows_attempt(ctx, journal, attempt)) return -1;
-        rbuf = axi_resource_output_alloc(ctx->resources, ctx->account, rlen);
+        /* Query the recorded result length first (verified, no copy),
+         * then allocate exactly it: byte results ride the heap
+         * overflow up to AXI_REPLAY_BIG_MAX, so a fixed-size buffer
+         * would either cap them or blow small accounts. */
+        if (axi_replay_result_len(ctx->replay, cap, cell, buf, len,
+                                  &rlen) != 0) {
+            if (journal) {
+                ((axi_host_eff_ctx *)ctx)->host_outcome = -1;
+                (void)axi_effect_journal_finish_effect(journal, attempt, ctx);
+            }
+            return -1;
+        }
+        rbuf = axi_resource_output_alloc(ctx->resources, ctx->account,
+                                          rlen ? rlen : 1);
         if (!rbuf) {
             ((axi_host_eff_ctx *)ctx)->host_outcome = -1;
             if (journal)

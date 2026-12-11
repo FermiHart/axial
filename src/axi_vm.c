@@ -1598,7 +1598,7 @@ dispatch:
                      * refused only because the result cannot be
                      * recorded inline): typed, not a generic refusal. */
                     vtrap(V, c, pc, "AXI-R027",
-                          "replay record exceeds the 1024-byte limit",
+                          "replay record exceeds the replay size bound",
                           "shorten the payload/result or run without recording");
                     return 0;
                 }
@@ -1632,7 +1632,7 @@ dispatch:
             if (hectx.evidence_failed) {
                 vtrap(V, c, pc, "AXI-R019",
                       hectx.replay_limit
-                        ? "host effect committed but replay record exceeds the 1024-byte limit"
+                        ? "host effect committed but replay record exceeds the replay size bound"
                         : "host effect committed but replay evidence failed",
                       "treat the action as committed and repair the evidence sink");
                 return 0;

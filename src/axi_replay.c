@@ -71,11 +71,37 @@ static int replay_shape(const axi_replay *R)
         && (R->cap == 0 || R->records);
 }
 
+static const uint8_t *entry_payload_bytes(const axi_replay_entry *rec)
+{
+    return rec->big_payload ? rec->big_payload : rec->payload;
+}
+
+static const uint8_t *entry_result_bytes(const axi_replay_entry *rec)
+{
+    return rec->big_result ? rec->big_result : rec->result;
+}
+
+static uint8_t *entry_big_alloc(axi_replay *R, size_t len)
+{
+    return R->account ? axi_mem_alloc(R->account, len) : axi_malloc(len);
+}
+
+static void entry_big_free(axi_replay *R, uint8_t *p)
+{
+    if (!p) return;
+    if (R->account) (void)axi_mem_free(R->account, p);
+    else free(p);
+}
+
 static int record_shape(const axi_replay_entry *rec)
 {
     static const uint8_t zero[32];
-    return rec && rec->payload_len <= sizeof rec->payload
-        && rec->result_len <= sizeof rec->result
+    return rec && rec->payload_len <= AXI_REPLAY_BIG_MAX
+        && rec->result_len <= AXI_REPLAY_BIG_MAX
+        && ((rec->payload_len <= sizeof rec->payload)
+            == (rec->big_payload == NULL))
+        && ((rec->result_len <= sizeof rec->result)
+            == (rec->big_result == NULL))
         && canonical_name(rec->cap) && canonical_name(rec->cell)
         && rec->nbytes == (uint64_t)rec->payload_len
         && rec->has_result_str <= 1 && rec->has_record_digest <= 1
@@ -93,15 +119,31 @@ int axi_replay_entry_digest_accounted(const axi_replay_entry *rec,
                                       uint8_t out[32],
                                       axi_mem_account *account)
 {
-    uint8_t bytes[64 + 64 + 8 + 32 + 32 + 8 + 1 + 32 + 8 + 1
+    uint8_t stack_bytes[64 + 64 + 8 + 32 + 32 + 8 + 1 + 32 + 8 + 1
                    + 4 + 1024 + 4 + 1024];
+    uint8_t *bytes = stack_bytes;
     uint8_t digest[32];
     size_t offset = 0;
+    int heap = 0;
     /* This door is also reachable with caller-built or mutated records.
-     * Bound lengths before either reading their arrays or building preimage. */
-    if (!rec || !out || rec->payload_len > sizeof rec->payload
-            || rec->result_len > sizeof rec->result) return 0;
-    if (account && !axi_mem_reserve(account, sizeof bytes)) return 0;
+     * Bound lengths before either reading their arrays or building
+     * preimage. Overflow entries build the same preimage in one
+     * accounted heap buffer instead of the stack scratch. */
+    if (!rec || !out || rec->payload_len > AXI_REPLAY_BIG_MAX
+            || rec->result_len > AXI_REPLAY_BIG_MAX
+            || ((rec->payload_len <= sizeof rec->payload)
+                != (rec->big_payload == NULL))
+            || ((rec->result_len <= sizeof rec->result)
+                != (rec->big_result == NULL))) return 0;
+    if (rec->big_payload || rec->big_result) {
+        size_t total = 64 + 64 + 8 + 32 + 32 + 8 + 1 + 32 + 8 + 1 + 4 + 4
+                     + rec->payload_len + rec->result_len;
+        bytes = account ? axi_mem_alloc(account, total) : axi_malloc(total);
+        if (!bytes) return 0;
+        heap = 1;
+    } else if (account && !axi_mem_reserve(account, sizeof stack_bytes)) {
+        return 0;
+    }
 #define APPEND(src, len) do { memcpy(bytes + offset, (src), (len)); offset += (len); } while (0)
     APPEND(rec->cap, AXI_CAPNAME);
     APPEND(rec->cell, AXI_CAPNAME);
@@ -114,12 +156,17 @@ int axi_replay_entry_digest_accounted(const axi_replay_entry *rec,
     put_be64(bytes + offset, rec->record_nbytes); offset += 8;
     bytes[offset++] = rec->has_result_str;
     put_be32(bytes + offset, (uint32_t)rec->payload_len); offset += 4;
-    APPEND(rec->payload, rec->payload_len);
+    APPEND(entry_payload_bytes(rec), rec->payload_len);
     put_be32(bytes + offset, (uint32_t)rec->result_len); offset += 4;
-    APPEND(rec->result, rec->result_len);
+    APPEND(entry_result_bytes(rec), rec->result_len);
 #undef APPEND
     axi_sha256(bytes, offset, digest);
-    if (account && !axi_mem_release(account, sizeof bytes)) return 0;
+    if (heap) {
+        if (account) (void)axi_mem_free(account, bytes);
+        else free(bytes);
+    } else if (account && !axi_mem_release(account, sizeof stack_bytes)) {
+        return 0;
+    }
     memcpy(out, digest, sizeof digest);
     return 1;
 }
@@ -138,9 +185,9 @@ static int record_verify(const axi_replay_entry *rec, axi_mem_account *account)
 {
     uint8_t digest[32];
     if (!record_shape(rec)) return 0;
-    axi_sha256(rec->payload, rec->payload_len, digest);
+    axi_sha256(entry_payload_bytes(rec), rec->payload_len, digest);
     if (memcmp(digest, rec->digest, 32) != 0) return 0;
-    axi_sha256(rec->result, rec->result_len, digest);
+    axi_sha256(entry_result_bytes(rec), rec->result_len, digest);
     if (memcmp(digest, rec->result_digest, 32) != 0) return 0;
     return axi_replay_entry_digest_accounted(rec, digest, account)
         && memcmp(digest, rec->entry_digest, 32) == 0;
@@ -171,6 +218,10 @@ void axi_replay_free(axi_replay *R)
 {
     if (!R) return;
     if (R->records) {
+        for (size_t i = 0; i < R->cap; i++) {
+            entry_big_free(R, R->records[i].big_payload);
+            entry_big_free(R, R->records[i].big_result);
+        }
         if (R->account) {
             if (!axi_mem_free(R->account, R->records)) return;
         } else free(R->records);
@@ -192,9 +243,9 @@ int axi_replay_prepare(axi_replay *R, size_t payload_len)
 {
     size_t bytes;
     if (!R || R->mode != AXI_REPLAY_RECORD) return 0;
-    if (payload_len > sizeof R->records[0].payload)
+    if (payload_len > AXI_REPLAY_BIG_MAX)
         R->limit_exceeded = 1;
-    if (!replay_shape(R) || payload_len > sizeof R->records[0].payload) {
+    if (!replay_shape(R) || payload_len > AXI_REPLAY_BIG_MAX) {
         R->oom = 1;
         return -1;
     }
@@ -219,6 +270,9 @@ int axi_replay_prepare(axi_replay *R, size_t payload_len)
             R->oom = 1;
             return -1;
         }
+        /* Zero the grown region: axi_replay_free walks cap slots. */
+        if (ncap > R->cap)
+            memset(records + R->cap, 0, (ncap - R->cap) * sizeof *records);
         R->records = records;
         R->cap = ncap;
     }
@@ -238,13 +292,12 @@ int axi_replay_record(axi_replay *R, const char *cap, const char *cell,
     if (!R || R->mode != AXI_REPLAY_RECORD) return 0; /* no-op when not recording */
     cap_len = replay_name_len(cap);
     cell_len = replay_name_len(cell);
-    if (plen > sizeof R->records[0].payload
-        || rlen > sizeof R->records[0].result)
+    if (plen > AXI_REPLAY_BIG_MAX || rlen > AXI_REPLAY_BIG_MAX)
         R->limit_exceeded = 1;
     if (!replay_shape(R) || cap_len == 0 || cap_len >= AXI_CAPNAME
             || cell_len == 0 || cell_len >= AXI_CAPNAME
-            || plen > sizeof R->records[0].payload
-            || rlen > sizeof R->records[0].result
+            || plen > AXI_REPLAY_BIG_MAX
+            || rlen > AXI_REPLAY_BIG_MAX
             || (!payload && plen) || (!result && rlen)
             || (has_result_str != 0 && has_result_str != 1)
             || (!has_result_str && (!result || rlen != sizeof(long)))
@@ -260,6 +313,19 @@ int axi_replay_record(axi_replay *R, const char *cap, const char *cell,
         return -1;
     }
     memset(rec, 0, sizeof *rec);
+    if (plen > sizeof rec->payload) {
+        rec->big_payload = entry_big_alloc(R, plen);
+        if (!rec->big_payload) { R->oom = 1; return -1; }
+    }
+    if (rlen > sizeof rec->result) {
+        rec->big_result = entry_big_alloc(R, rlen);
+        if (!rec->big_result) {
+            entry_big_free(R, rec->big_payload);
+            rec->big_payload = NULL;
+            R->oom = 1;
+            return -1;
+        }
+    }
     memcpy(rec->cap, cap, cap_len);
     memcpy(rec->cell, cell, cell_len);
     rec->nbytes = plen;
@@ -272,12 +338,16 @@ int axi_replay_record(axi_replay *R, const char *cap, const char *cell,
     if (record_digest) memcpy(rec->record_digest, record_digest, 32);
     else memset(rec->record_digest, 0, 32);
     rec->has_result_str = has_result_str;
-    if (plen > 0) memcpy(rec->payload, payload, plen);
+    if (plen > 0) memcpy((uint8_t *)entry_payload_bytes(rec), payload, plen);
     rec->payload_len = plen;
-    if (result && rlen > 0) memcpy(rec->result, result, rlen);
+    if (result && rlen > 0) memcpy((uint8_t *)entry_result_bytes(rec), result, rlen);
     rec->result_len = rlen;
     if (!axi_replay_entry_digest_accounted(
             rec, rec->entry_digest, R->account)) { /* AXI-INV-076 */
+        entry_big_free(R, rec->big_payload);
+        entry_big_free(R, rec->big_result);
+        rec->big_payload = NULL;
+        rec->big_result = NULL;
         R->oom = 1;
         return -1;
     }
@@ -306,10 +376,10 @@ int axi_replay_peek(axi_replay *R, const char *cap, const char *cell,
     /* AXI-INV-076 / INV-281: verify all replay-controlled bytes before any
      * result, fuel or receipt field is delivered to the VM. */
     if (rec->nbytes != plen || rec->payload_len != plen
-            || (plen > 0 && memcmp(rec->payload, payload, plen) != 0)) return -1;
+            || (plen > 0 && memcmp(entry_payload_bytes(rec), payload, plen) != 0)) return -1;
     /* Return recorded result */
     if (rec->result_len > *out_len || (rec->result_len && !out_result)) return -1;
-    if (rec->result_len > 0 && out_result) memcpy(out_result, rec->result, rec->result_len);
+    if (rec->result_len > 0 && out_result) memcpy(out_result, entry_result_bytes(rec), rec->result_len);
     *out_len = rec->result_len;
     if (out_fuel_used) *out_fuel_used = rec->fuel_used;
     if (out_has_record_digest) *out_has_record_digest = rec->has_record_digest;
@@ -317,6 +387,26 @@ int axi_replay_peek(axi_replay *R, const char *cap, const char *cell,
     if (out_record_digest && rec->has_record_digest) memcpy(out_record_digest, rec->record_digest, 32);
     if (out_has_result_str) *out_has_result_str = rec->has_result_str;
 
+    return 0;
+}
+
+/* Length query with the same verification as peek (record integrity,
+ * cap/cell and payload match) but no copy and no cursor advance, so
+ * callers can allocate exactly the recorded result size first. */
+int axi_replay_result_len(axi_replay *R, const char *cap, const char *cell,
+                          const void *payload, size_t plen, size_t *len_out)
+{
+    axi_replay_entry *rec;
+    if (!len_out || !replay_shape(R) || R->mode != AXI_REPLAY_REPLAY
+            || !cap || !cell || (!payload && plen)) return -1;
+    if (R->cursor >= R->n) return -1;
+    rec = &R->records[R->cursor];
+    if (!record_verify(rec, R->account)) return -1;
+    if (strcmp(rec->cap, cap) != 0 || strcmp(rec->cell, cell) != 0) return -1;
+    if (rec->nbytes != plen || rec->payload_len != plen
+            || (plen > 0 && memcmp(entry_payload_bytes(rec), payload, plen) != 0))
+        return -1;
+    *len_out = rec->result_len;
     return 0;
 }
 
@@ -412,9 +502,9 @@ int axi_replay_save_to(const axi_replay *R, axi_replay_write_fn w, void *user)
         if (wr_be64(rec->record_nbytes, w, user) != 0) return -1;
         if (w(&rec->has_result_str, 1, user) != 1) return -1;
         if (wr_be32((uint32_t)rec->payload_len, w, user) != 0) return -1;
-        if (rec->payload_len > 0 && w(rec->payload, rec->payload_len, user) != rec->payload_len) return -1;
+        if (rec->payload_len > 0 && w(entry_payload_bytes(rec), rec->payload_len, user) != rec->payload_len) return -1;
         if (wr_be32((uint32_t)rec->result_len, w, user) != 0) return -1;
-        if (rec->result_len > 0 && w(rec->result, rec->result_len, user) != rec->result_len) return -1;
+        if (rec->result_len > 0 && w(entry_result_bytes(rec), rec->result_len, user) != rec->result_len) return -1;
         if (w(rec->entry_digest, 32, user) != 32) return -1;
     }
 
@@ -465,22 +555,30 @@ static int replay_load_empty(axi_replay *R, axi_replay_read_fn r, void *user)
         if (rec->has_result_str > 1) return -1;
         uint32_t plen;
         if (rd_be32(&plen, r, user) != 0) return -1;
-        if (plen > 1024) return -1;
+        if (plen > AXI_REPLAY_BIG_MAX) return -1;
         rec->payload_len = plen;
-        if (plen > 0 && r(rec->payload, plen, user) != plen) return -1;
+        if (plen > sizeof rec->payload) {
+            rec->big_payload = entry_big_alloc(R, plen);
+            if (!rec->big_payload) return -1;
+        }
+        if (plen > 0 && r((uint8_t *)entry_payload_bytes(rec), plen, user) != plen) return -1;
         uint32_t rlen;
         if (rd_be32(&rlen, r, user) != 0) return -1;
-        if (rlen > 1024) return -1;
+        if (rlen > AXI_REPLAY_BIG_MAX) return -1;
         rec->result_len = rlen;
-        if (rlen > 0 && r(rec->result, rlen, user) != rlen) return -1;
+        if (rlen > sizeof rec->result) {
+            rec->big_result = entry_big_alloc(R, rlen);
+            if (!rec->big_result) return -1;
+        }
+        if (rlen > 0 && r((uint8_t *)entry_result_bytes(rec), rlen, user) != rlen) return -1;
         if (r(rec->entry_digest, 32, user) != 32) return -1;
         if (!record_shape(rec)) return -1;
         if (rec->nbytes != rec->payload_len) return -1;
         uint8_t digest[32];
-        axi_sha256(rec->payload, rec->payload_len, digest);
+        axi_sha256(entry_payload_bytes(rec), rec->payload_len, digest);
         if (memcmp(digest, rec->digest, 32) != 0) return -1;
         if (rec->has_result_str || rec->result_len > 0)
-            axi_sha256(rec->result, rec->result_len, digest);
+            axi_sha256(entry_result_bytes(rec), rec->result_len, digest);
         else memset(digest, 0, sizeof digest);
         if (memcmp(digest, rec->result_digest, 32) != 0) return -1;
         if (!axi_replay_entry_digest_accounted(rec, digest, R->account))

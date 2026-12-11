@@ -239,18 +239,24 @@ static int record_verify(const axi_replay_entry *rec,
     uint8_t digest[32];
     int64_t scalar;
     if (!rec || !canonical_name(rec->cap) || !canonical_name(rec->cell)
-            || rec->payload_len > sizeof rec->payload
-            || rec->result_len > sizeof rec->result
+            || rec->payload_len > AXI_REPLAY_BIG_MAX
+            || rec->result_len > AXI_REPLAY_BIG_MAX
+            || ((rec->payload_len <= sizeof rec->payload)
+                != (rec->big_payload == NULL))
+            || ((rec->result_len <= sizeof rec->result)
+                != (rec->big_result == NULL))
             || rec->nbytes != (uint64_t)rec->payload_len
             || rec->has_record_digest > 1 || rec->has_result_str > 1)
         return 0;
     if (!rec->has_record_digest
             && (!bytes_zero(rec->record_digest, 32) || rec->record_nbytes != 0))
         return 0;
-    axi_sha256(rec->payload, rec->payload_len, digest);
+    axi_sha256(rec->big_payload ? rec->big_payload : rec->payload,
+               rec->payload_len, digest);
     if (memcmp(digest, rec->digest, 32) != 0) return 0;
     if (rec->has_result_str || rec->result_len)
-        axi_sha256(rec->result, rec->result_len, digest);
+        axi_sha256(rec->big_result ? rec->big_result : rec->result,
+                   rec->result_len, digest);
     else memset(digest, 0, sizeof digest);
     if (memcmp(digest, rec->result_digest, 32) != 0) return 0;
     if (!rec->has_result_str && !scalar_from_record(rec, &scalar)) return 0;
@@ -517,10 +523,12 @@ int axi_replay_v4_encode_signed_accounted(
         wr_u8(&w, rec->has_result_str ? AXI_REPLAY_V4_RESULT_BYTES
                                       : AXI_REPLAY_V4_RESULT_SCALAR_I64);
         wr_u32(&w, (uint32_t)rec->payload_len);
-        wr_bytes(&w, rec->payload, rec->payload_len);
+        wr_bytes(&w, rec->big_payload ? rec->big_payload : rec->payload,
+                 rec->payload_len);
         if (rec->has_result_str) {
             wr_u32(&w, (uint32_t)rec->result_len);
-            wr_bytes(&w, rec->result, rec->result_len);
+            wr_bytes(&w, rec->big_result ? rec->big_result : rec->result,
+                     rec->result_len);
         } else {
             int64_t scalar;
             if (!scalar_from_record(rec, &scalar)) { w.err = 1; break; }
@@ -626,13 +634,27 @@ static int parse_record(v4_reader *r, axi_replay_entry *rec, uint64_t want_seq,
     rec->record_nbytes = rd_u64(r);
     result_kind = rd_u8(r);
     rec->payload_len = rd_u32(r);
-    if (r->err || rec->payload_len > sizeof rec->payload) return 0;
-    V4_REC_FIXED(rec->payload, rec->payload_len);
+    if (r->err || rec->payload_len > AXI_REPLAY_BIG_MAX) return 0;
+    if (rec->payload_len > sizeof rec->payload) {
+        rec->big_payload = account
+            ? axi_mem_alloc(account, rec->payload_len)
+            : axi_malloc(rec->payload_len);
+        if (!rec->big_payload) return 0;
+    }
+    V4_REC_FIXED(rec->big_payload ? rec->big_payload : rec->payload,
+                 rec->payload_len);
     if (result_kind == AXI_REPLAY_V4_RESULT_BYTES) {
         rec->has_result_str = 1;
         rec->result_len = rd_u32(r);
-        if (r->err || rec->result_len > sizeof rec->result) return 0;
-        V4_REC_FIXED(rec->result, rec->result_len);
+        if (r->err || rec->result_len > AXI_REPLAY_BIG_MAX) return 0;
+        if (rec->result_len > sizeof rec->result) {
+            rec->big_result = account
+                ? axi_mem_alloc(account, rec->result_len)
+                : axi_malloc(rec->result_len);
+            if (!rec->big_result) return 0;
+        }
+        V4_REC_FIXED(rec->big_result ? rec->big_result : rec->result,
+                     rec->result_len);
     } else if (result_kind == AXI_REPLAY_V4_RESULT_SCALAR_I64) {
         uint64_t bits = rd_u64(r);
         unsigned i;

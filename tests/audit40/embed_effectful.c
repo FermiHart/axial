@@ -170,8 +170,9 @@ int main(void)
     axi_replay_free(&replay);
     setup_fini(&s);
 
-    /* RECORD over the 1024 B inline bound: typed AXI-R027 refusal,
-     * no ledger row (the effect did not happen). */
+    /* RECORD over the 1024 B inline bound (phase 2): the result
+     * overflows to heap storage and replays bit-exact after the
+     * file is changed underneath. */
     {
         static char big[2048];
         size_t i;
@@ -187,11 +188,40 @@ int main(void)
             &model, ci_rd, NULL, 0, &out, 10000, &fuel_used, &grants,
             &s.ledger, &s.journal, &s.account, &s.resources, &s.storage, &s.diags,
             &replay);
-        CHECK(ok == 0);
-        CHECK(s.diags.n >= 1 && strcmp(s.diags.d[0].code, "AXI-R027") == 0);
-        CHECK(strcmp(s.diags.d[0].trap_cell, "rd") == 0);
-        CHECK(s.ledger.n == 0);
-        CHECK(replay.limit_exceeded == 1);
+        CHECK(ok == 1);
+        CHECK(out.kind == VB_STR && out.slen == 2001);
+        CHECK(out.s && memcmp(out.s, big, 2001) == 0);
+        CHECK(s.ledger.n == 1);
+        CHECK(replay.n == 1 && replay.records[0].big_result != NULL);
+        CHECK(replay.records[0].result_len == 2001);
+        CHECK(!replay.limit_exceeded);
+        CHECK(write_data(v2));
+
+        CHECK(axi_resource_outputs_free(&s.resources, &s.account));
+        axi_vm_output_storage_release(&s.storage);
+        axi_ledger_free(&s.ledger);
+        {
+            axi_resource_vector ceiling = { .calls = 100,
+                .input_bytes = 1u << 20, .output_bytes = 1u << 20,
+                .handles = 10, .children = 10 };
+            axi_ledger_init_accounted(&s.ledger, model.body.root,
+                                      &s.account);
+            axi_resource_envelope_init(&s.resources, &ceiling,
+                                       1000000000u, fixed_now, NULL);
+            CHECK(axi_platform_fs_root_open(&s.resources, ".") == 0);
+            memset(&s.storage, 0, sizeof s.storage);
+            axi_diags_init(&s.diags);
+        }
+        axi_replay_set_mode(&replay, AXI_REPLAY_REPLAY);
+        memset(&out, 0, sizeof out);
+        ok = axi_vm_run_contract_cell_effectful_replay_diag(
+            &model, ci_rd, NULL, 0, &out, 10000, &fuel_used, &grants,
+            &s.ledger, &s.journal, &s.account, &s.resources, &s.storage,
+            &s.diags, &replay);
+        CHECK(ok == 1);
+        CHECK(out.kind == VB_STR && out.slen == 2001);
+        CHECK(out.s && memcmp(out.s, big, 2001) == 0);
+        CHECK(axi_replay_at_end(&replay));
         axi_replay_free(&replay);
         setup_fini(&s);
     }

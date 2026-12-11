@@ -17,6 +17,12 @@
 
 #define AXI_CAPNAME 64
 
+/* Phase-2 inline bound is sizeof(payload/result) = 1024; payloads and
+ * results up to this cap overflow to heap storage (big_payload /
+ * big_result) instead of refusing the record. The wire formats (v3
+ * save/load, v4 envelope) are unchanged: lengths already ride as u32. */
+#define AXI_REPLAY_BIG_MAX (1024u * 1024u)
+
 /* Exact automatic preimage used to bind one replay record. */
 #define AXI_REPLAY_ENTRY_DIGEST_SCRATCH_BYTES 2306u
 
@@ -42,6 +48,11 @@ typedef struct {
     uint8_t  result[1024];         /* result bytes */
     size_t   result_len;
     uint8_t  entry_digest[32];     /* binds all serialized fields */
+    /* Heap overflow, accounted, owned by the replay context and freed
+     * by axi_replay_free. Invariant: big_* != NULL iff the matching
+     * length exceeds the inline arrays. NULL means inline storage. */
+    uint8_t *big_payload;
+    uint8_t *big_result;
 } axi_replay_entry;
 
 struct axi_replay {
@@ -94,6 +105,10 @@ int axi_replay_next(axi_replay *R, const char *cap, const char *cell,
                     uint64_t *out_fuel_used,
                      uint8_t *out_record_digest, uint64_t *out_record_nbytes,
                      int *out_has_record_digest, int *out_has_result_str);
+/* Verified length query (same checks as peek, no copy, no cursor
+ * advance): lets callers allocate exactly the recorded result size. */
+int axi_replay_result_len(axi_replay *R, const char *cap, const char *cell,
+                          const void *payload, size_t plen, size_t *len_out);
 int axi_replay_peek(axi_replay *R, const char *cap, const char *cell,
                     const void *payload, size_t plen,
                     void *out_result, size_t *out_len,
