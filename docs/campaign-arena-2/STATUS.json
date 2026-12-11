@@ -32,7 +32,9 @@
     {
       "id": "W34",
       "title": "AuthN/Z accounts, roles, API keys",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (auth.test.cjs)",
+      "evidence": "parseApiKeys + requiredRoles enforced centrally: 401 missing/unknown, 403 wrong role, admin-only decide/sandbox/vault; creator publishes, solver duels, rankings public"
     },
     {
       "id": "W35",
@@ -165,5 +167,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W34"
+  "next": "W35"
 }
