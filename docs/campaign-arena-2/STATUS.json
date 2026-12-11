@@ -109,7 +109,9 @@
     {
       "id": "W45",
       "title": "Frontend: creator flow",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (frontend.test.cjs)",
+      "evidence": "creator-source endpoint + publishFromSource helper; creator page posts source text and renders verdict; suite 52/52"
     },
     {
       "id": "W46",
@@ -187,5 +189,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W45"
+  "next": "W46"
 }
