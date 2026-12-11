@@ -46,7 +46,9 @@
     {
       "id": "W36",
       "title": "Budget enforcement infrastructure",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (budget.test.cjs)",
+      "evidence": "configurable caps + spend ledger; over-budget solver refused pre-execution (403); suite 34/34"
     },
     {
       "id": "W37",
@@ -169,5 +171,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W36"
+  "next": "W37"
 }
