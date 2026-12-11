@@ -25,7 +25,9 @@
     {
       "id": "W33",
       "title": "Recorder service separation",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (recorder.test.cjs)",
+      "evidence": "recorder-service subprocess boundary; seed only in service env; record+replay via service pass, missing seed fails closed; suite 28/28"
     },
     {
       "id": "W34",
@@ -163,5 +165,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W33"
+  "next": "W34"
 }
