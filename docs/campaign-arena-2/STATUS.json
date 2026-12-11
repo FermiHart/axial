@@ -158,7 +158,9 @@
     {
       "id": "W52",
       "title": "Deploy compose + health",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (deploy.test.cjs)",
+      "evidence": "/ready probe, hardened compose (healthcheck/read-only/restart), deploy-check fixture pass+placeholder fail"
     },
     {
       "id": "W53",
@@ -201,5 +203,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W52"
+  "next": "W53"
 }
