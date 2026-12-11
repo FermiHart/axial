@@ -1043,6 +1043,56 @@ static int seal_run_verified_law(const axb_contract_mod *model, uint32_t cell,
         model, cell, NULL, 0, value, budget, used, NULL, NULL);
 }
 
+/* DIST-COMMIT verification (docs/DIST-SEAL-V1.md): the distribution artifact
+ * carries no law cells, so there is nothing to re-execute. Verification is
+ * exactly this: checker identities match this toolchain, every law entry is
+ * redacted and well-formed, the body contains no `law_*` cell (a law cell in
+ * a DIST body is a leak, not a detail), aggregates add up, and the DIST
+ * subject binds these public bytes to the committed law hashes. Proof-
+ * required admission (`execute`) fails closed: DIST is never CHECKED. */
+static int seal_dist_verify_accounted(const axb_contract_mod *m,
+                                      axi_mem_account *account)
+{
+    const axb_seal_certificate *cert;
+    uint8_t want[32];
+    uint64_t aggregate_budget = 0, aggregate_fuel = 0;
+    uint32_t i;
+    if (!m || !m->seal.present) return 1;
+    cert = &m->seal;
+    if (cert->version != AXPC_VERSION
+            || cert->maturity != AXPC_MATURITY_DIST
+            || cert->law_count == 0 || cert->law_count > AXPC_MAX_LAWS)
+        return 1;
+    axb_checker_protocol_id(want);
+    if (memcmp(want, cert->checker_protocol_id, 32) != 0) return 1;
+    axb_checker_semantics_root(want);
+    if (memcmp(want, cert->checker_semantics_root, 32) != 0) return 1;
+    for (i = 0; i < m->body.n; i++) {
+        if (strncmp(m->body.cells[i].name, "law_", 4) == 0) return 1;
+    }
+    for (i = 0; i < cert->law_count; i++) {
+        const axb_seal_law *law = &cert->laws[i];
+        if (law->cell_index != i || law->name.len != 0 || !law->name.p
+                || law->budget > AXPC_MAX_AGGREGATE_FUEL
+                || law->fuel_used > law->budget
+                || law->result_kind != AXPC_RESULT_BOOL
+                || law->verdict != AXPC_VERDICT_TRUE)
+            return 1;
+        if (aggregate_budget > AXPC_MAX_AGGREGATE_FUEL - law->budget
+                || aggregate_fuel > AXPC_MAX_AGGREGATE_FUEL - law->fuel_used)
+            return 1;
+        aggregate_budget += law->budget;
+        aggregate_fuel += law->fuel_used;
+    }
+    if (aggregate_budget != cert->aggregate_budget
+            || aggregate_fuel != cert->aggregate_fuel_used)
+        return 1;
+    if (axb_contract_seal_dist_subject_root_accounted(m, want, account) != 0
+            || memcmp(want, cert->subject_root, 32) != 0)
+        return 1;
+    return 0;
+}
+
 int axb_contract_seal_verify_accounted(const axb_contract_mod *m, int execute,
                                         axi_mem_account *account)
 {
@@ -1052,6 +1102,10 @@ int axb_contract_seal_verify_accounted(const axb_contract_mod *m, int execute,
     uint32_t i, law_index = 0;
     if (!m || !m->seal.present) return 1;
     cert = &m->seal;
+    if (cert->maturity == AXPC_MATURITY_DIST) {
+        if (execute) return 1; /* fail closed: nothing here to re-execute */
+        return seal_dist_verify_accounted(m, account);
+    }
     if (cert->version != AXPC_VERSION
             || cert->maturity != AXPC_MATURITY_CHECKED
             || cert->law_count == 0 || cert->law_count > AXPC_MAX_LAWS)
@@ -1227,6 +1281,167 @@ done:
     return rc;
 }
 
+/* DIST-COMMIT emission (docs/DIST-SEAL-V1.md): run the master's laws exactly
+ * as `axi seal` does, then emit a signed artifact whose body contains no
+ * law cells at all. The certificate carries only redacted commitments
+ * (per-law iface/body hashes, budget, fuel, verdict) bound to the public
+ * body by the DIST subject root. Distribution bytes therefore disclose no
+ * law name, constant or instruction — the leak this profile exists to close.
+ * Refusal is fail-atomic: on any failure no artifact is written. */
+int cmd_seal_dist_contract_signed(const char *in, const char *out_path,
+                                  const char *signing_key_path)
+{
+    axb_contract_mod model;
+    axi_vval value;
+    axb_seal_law entries[AXPC_MAX_LAWS];
+    uint8_t seed[32];
+    uint64_t fuel, budget;
+    uint64_t aggregate_budget = 0, aggregate_fuel = 0;
+    size_t len = 0;
+    char *src = contract_source_read(in, &len);
+    char *ir = NULL;
+    size_t ir_len = 0;
+    uint8_t *body = NULL;
+    size_t body_len = 0;
+    uint8_t module_root[32];
+    char subject_hex[65], module_hex[65];
+    uint32_t i, nlaws = 0, kept = 0;
+    int rc = 1;
+    memset(&model, 0, sizeof model);
+    memset(seed, 0, sizeof seed);
+    memset(entries, 0, sizeof entries);
+    if (!src || axb_contract_v1_parse(src, len, &model) != 0) {
+        fprintf(AXI_ERR, "AXI-B025 %s: exact contract-bearing AXS required\n",
+                in ? in : "<missing>");
+        goto done;
+    }
+    for (i = 0; i < model.body.n; i++) {
+        axb_seal_law *law;
+        const axb_manifest *manifest;
+        if (strncmp(model.body.cells[i].name, "law_", 4) != 0) continue;
+        if (nlaws >= AXPC_MAX_LAWS) goto done;
+        manifest = &model.manifest[i];
+        if (!seal_law_shape_valid(manifest)) {
+            fprintf(AXI_ERR, "AXI-S002 %s: law `%s` requires a pure, "
+                    "CAP-free, zero-argument boolean contract\n",
+                    in, model.body.cells[i].name);
+            goto done;
+        }
+        budget = manifest->fuel_max;
+        if (budget > AXPC_MAX_AGGREGATE_FUEL)
+            budget = AXPC_MAX_AGGREGATE_FUEL;
+        if (aggregate_budget > AXPC_MAX_AGGREGATE_FUEL - budget) {
+            fprintf(AXI_ERR, "AXI-S004 %s: aggregate law budget exceeds %llu | "
+                    "fix: split the checked artifact or lower declared law fuel\n",
+                    in, (unsigned long long)AXPC_MAX_AGGREGATE_FUEL);
+            goto done;
+        }
+        law = &entries[nlaws];
+        law->cell_index = nlaws; /* sequential: master positions stay private */
+        law->name.p = "";
+        law->name.len = 0;
+        memcpy(law->iface_hash, manifest->iface_hash, 32);
+        memcpy(law->body_hash, manifest->body_hash, 32);
+        law->budget = budget;
+        law->result_kind = AXPC_RESULT_BOOL;
+        law->verdict = AXPC_VERDICT_TRUE;
+        nlaws++;
+        memset(&value, 0, sizeof value);
+        fuel = 0;
+        if (seal_run_verified_law(&model, i, &value, budget, &fuel, NULL) != 1) {
+            fprintf(AXI_ERR, "AXI-S002 %s: law `%s` is not green (trapped) | "
+                    "fix: a law runs to bool true on budget; the cell does not "
+                    "seal until it does\n", in, model.body.cells[i].name);
+            goto done;
+        }
+        if (value.kind != VB_BOOL || value.bits != 1) {
+            fprintf(AXI_ERR, "AXI-S002 %s: law `%s` is not green (did not "
+                    "judge true) | fix: a law runs to bool true on budget; "
+                    "the cell does not seal until it does\n",
+                    in, model.body.cells[i].name);
+            goto done;
+        }
+        law->fuel_used = fuel;
+        aggregate_budget += budget;
+        aggregate_fuel += fuel;
+    }
+    if (nlaws == 0) {
+        fprintf(AXI_ERR, "AXI-S006 %s: no `law_*` cells in master | fix: a "
+                "distribution seal commits to green laws; state at least "
+                "one in the master, or use `axi asm` for an unsealed artifact\n",
+                in);
+        goto done;
+    }
+    /* Compact the body: distribution bytes carry no law cell. Struct copies
+     * keep arena ownership; removed cells stay allocated until mod_free. */
+    for (i = 0; i < model.body.n; i++) {
+        if (strncmp(model.body.cells[i].name, "law_", 4) == 0) continue;
+        if (kept != i) {
+            model.body.cells[kept] = model.body.cells[i];
+            model.manifest[kept] = model.manifest[i];
+        }
+        kept++;
+    }
+    if (kept == 0) {
+        fprintf(AXI_ERR, "AXI-S006 %s: master has no non-law cells | fix: a "
+                "distribution artifact must carry the law-free public body\n",
+                in);
+        goto done;
+    }
+    model.body.n = kept;
+    model.nmanifest = kept;
+    /* Derivation now describes the public body; src_hash keeps the master
+     * source commitment (a hash discloses no source bytes). */
+    memcpy(model.derivation.src_hash, model.body.src_hash, 32);
+    axb_compiler_hash(model.derivation.compiler_hash);
+    if (axb_mod_body_hash(&model.body, model.derivation.body_hash) != 0)
+        goto done;
+    ir = axb_mod_dis_text_bounded(&model.body, AXB_CONTRACT_MAX_BYTES, &ir_len);
+    if (!ir) goto done;
+    axi_sha256(ir, ir_len, model.derivation.ir_hash);
+    free(ir);
+    ir = NULL;
+    memset(&model.seal, 0, sizeof model.seal);
+    model.seal.present = 1;
+    model.seal.version = AXPC_VERSION;
+    model.seal.maturity = AXPC_MATURITY_DIST;
+    axb_checker_protocol_id(model.seal.checker_protocol_id);
+    axb_checker_semantics_root(model.seal.checker_semantics_root);
+    memcpy(model.seal.laws, entries, nlaws * sizeof entries[0]);
+    model.seal.law_count = nlaws;
+    model.seal.aggregate_budget = aggregate_budget;
+    model.seal.aggregate_fuel_used = aggregate_fuel;
+    if (axb_contract_seal_dist_subject_root(&model, model.seal.subject_root) != 0
+            || axb_contract_seal_verify(&model, 0) != 0) {
+        fprintf(AXI_ERR, "AXI-S005 %s: dist-commit certificate binding failed\n",
+                in);
+        goto done;
+    }
+    if (axi_signing_seed_load(signing_key_path, seed) != 0) {
+        fprintf(AXI_ERR, "AXI-N001 %s: signing key must be one explicit "
+                "32-byte raw seed\n", signing_key_path);
+        goto done;
+    }
+    if (axb_contract_v7_encode(&model, &body, &body_len) != 0) goto done;
+    axi_sha256(body, body_len, module_root);
+    free(body);
+    body = NULL;
+    rc = axb_contract_v7_write_signed(&model, seed, out_path);
+    if (rc == 0) {
+        axi_hash_hex(model.seal.subject_root, subject_hex);
+        axi_hash_hex(module_root, module_hex);
+        printf("dist-sealed: %u law commitment%s subject %s module %s\n", nlaws,
+               nlaws == 1 ? "" : "s", subject_hex, module_hex);
+    }
+done:
+    free(ir);
+    free(body);
+    axi_private_wipe(seed, sizeof seed);
+    axb_contract_mod_free(&model);
+    free(src);
+    return rc;
+}
+
 static int cli_load_trusted(axb_contract_mod *model, const char *path,
                             const char *trusted_key_path)
 {
@@ -1278,7 +1493,9 @@ int cmd_inspect_contract_trusted(const char *path,
     axi_hash_hex(model.body.sig_pk, hex); cb_str(&out, hex);
     cb_str(&out, "\nroot "); axi_hash_hex(model.body.root, hex); cb_str(&out, hex);
     cb_str(&out, "\nseal ");
-    cb_str(&out, model.seal.present ? "CHECKED" : "UNCHECKED");
+    cb_str(&out, !model.seal.present ? "UNCHECKED"
+               : model.seal.maturity == AXPC_MATURITY_DIST ? "DIST-COMMIT"
+               : "CHECKED");
     if (model.seal.present) {
         cb_str(&out, "\nsubject ");
         axi_hash_hex(model.seal.subject_root, hex); cb_str(&out, hex);
@@ -1297,9 +1514,14 @@ int cmd_inspect_contract_trusted(const char *path,
         cb_str(&out, number); cb_ch(&out, '\n');
         for (i = 0; i < model.seal.law_count; i++) {
             const axb_seal_law *law = &model.seal.laws[i];
-            cb_str(&out, "law ");
+            /* DIST-COMMIT entries are redacted by construction: no name. */
+            cb_str(&out, model.seal.maturity == AXPC_MATURITY_DIST
+                         ? "law-commit " : "law ");
             axi_canon_int_json(law->cell_index, number, sizeof number);
-            cb_str(&out, number); cb_ch(&out, ' '); cb_str(&out, law->name.p);
+            cb_str(&out, number);
+            if (model.seal.maturity != AXPC_MATURITY_DIST) {
+                cb_ch(&out, ' '); cb_str(&out, law->name.p);
+            }
             cb_str(&out, "\n  iface ");
             axi_hash_hex(law->iface_hash, hex); cb_str(&out, hex);
             cb_str(&out, "\n  body ");
@@ -1362,6 +1584,34 @@ int cmd_check_seal_contract_trusted(const char *path,
     axi_hash_hex(model.seal.subject_root, subject);
     axi_hash_hex(model.body.root, root);
     printf("checked %s subject %s module %s\n", path, subject, root);
+    axb_contract_mod_free(&model);
+    return 0;
+}
+
+/* DIST-COMMIT holder check: signature admitted by the selected trusted key,
+ * maturity is DIST, and the commitment binds this exact public body. This
+ * proves "these bytes are the committed distribution of a law-checked
+ * master" — it does not re-execute any law (none are present) and must
+ * never be reported as CHECKED. */
+int cmd_check_dist_contract_trusted(const char *path,
+                                    const char *trusted_key_path)
+{
+    axb_contract_mod model;
+    char subject[65], root[65];
+    memset(&model, 0, sizeof model);
+    if (cli_load_trusted(&model, path, trusted_key_path) != 0) return 1;
+    if (!model.seal.present || model.seal.maturity != AXPC_MATURITY_DIST
+            || axb_contract_seal_verify(&model, 0) != 0) {
+        fprintf(AXI_ERR, "AXI-S006 %s: not a valid DIST-COMMIT artifact | "
+                "fix: check-dist admits only distribution commitments; use "
+                "check-seal for the law-bearing master\n", path);
+        axb_contract_mod_free(&model);
+        return 1;
+    }
+    axi_hash_hex(model.seal.subject_root, subject);
+    axi_hash_hex(model.body.root, root);
+    printf("dist-commit %s subject %s module %s laws %u\n", path, subject,
+           root, model.seal.law_count);
     axb_contract_mod_free(&model);
     return 0;
 }

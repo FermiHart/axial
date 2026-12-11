@@ -211,7 +211,9 @@ int axi_vm_inspect(const uint8_t *module_bytes, size_t len,
     hex32(hex, model.body.sig_pk);
     PUT("\"signer\":\""); PUT(hex); PUT("\",");
     PUT("\"seal\":{\"maturity\":\"");
-    PUT(model.seal.present ? "CHECKED" : "UNCHECKED"); PUT("\"");
+    PUT(!model.seal.present ? "UNCHECKED"
+        : model.seal.maturity == AXPC_MATURITY_DIST ? "DIST-COMMIT"
+        : "CHECKED"); PUT("\"");
     if (model.seal.present) {
         hex32(hex, model.seal.subject_root);
         PUT(",\"subject_root\":\""); PUT(hex); PUT("\"");

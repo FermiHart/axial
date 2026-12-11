@@ -932,6 +932,11 @@ static int dispatch(int argc, char **argv, axi_compile_budget *budget)
             && strcmp(argv[5], "--signing-key") == 0) {
         return cmd_seal_contract_signed(argv[2], argv[4], argv[6]);
     }
+    if (argc == 7 && strcmp(argv[1], "seal-dist") == 0
+            && strcmp(argv[3], "-o") == 0
+            && strcmp(argv[5], "--signing-key") == 0) {
+        return cmd_seal_dist_contract_signed(argv[2], argv[4], argv[6]);
+    }
     if (argc >= 3 && strcmp(argv[1], "dis") == 0) {
         if (argc == 5 && strcmp(argv[3], "--trusted-key") == 0)
             return cmd_dis_contract_trusted(argv[2], argv[4]);
@@ -969,6 +974,12 @@ static int dispatch(int argc, char **argv, axi_compile_budget *budget)
         if (argc == 5 && strcmp(argv[3], "--trusted-key") == 0)
             return cmd_check_seal_contract_trusted(argv[2], argv[4]);
         fprintf(AXI_ERR, "AXI-S005 check-seal requires --trusted-key KEYFILE\n");
+        return 2;
+    }
+    if (argc >= 2 && strcmp(argv[1], "check-dist") == 0) {
+        if (argc == 5 && strcmp(argv[3], "--trusted-key") == 0)
+            return cmd_check_dist_contract_trusted(argv[2], argv[4]);
+        fprintf(AXI_ERR, "AXI-S006 check-dist requires --trusted-key KEYFILE\n");
         return 2;
     }
     if (argc >= 4 && strcmp(argv[1], "run") == 0) {
@@ -1065,6 +1076,8 @@ static int dispatch(int argc, char **argv, axi_compile_budget *budget)
         "       axi migrate OLD.axb SOURCE.axs -o NEW.axb --signing-key SEED\n"
         "       axi seal FILE.axs -o FILE.axb --signing-key SEED  check law_* and emit AXPC "
         "(AXI-S0xx)\n"
+        "       axi seal-dist FILE.axs -o FILE.axb --signing-key SEED  law-free body + "
+        "DIST-COMMIT (AXI-S0xx)\n"
         "       axi dis FILE.axb --trusted-key PK  signed v7 contract text\n"
         "       axi inspect FILE.axb --trusted-key PK  admitted v7 facts\n"
         "       axi bind FILE.axb FILE.axs --trusted-key PK  prove source "
@@ -1086,6 +1099,8 @@ static int dispatch(int argc, char **argv, axi_compile_budget *budget)
         "                                    re-run using recorded I/O\n"
         "       axi verify FILE.axb --trusted-key PK  producer signature only\n"
         "       axi check-seal FILE.axb --trusted-key PK  re-execute AXPC laws\n"
+        "       axi check-dist FILE.axb --trusted-key PK  verify DIST-COMMIT binding "
+        "(no laws present)\n"
         "       axi caps [--json]              what this build can do at all\n"
         "       axi selftest                   prove SHA-256 (FIPS 180-4)\n",
         AXI_VERSION);

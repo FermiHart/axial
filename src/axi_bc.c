@@ -1110,6 +1110,70 @@ int axb_contract_seal_subject_root(const axb_contract_mod *m, uint8_t out[32])
     return axb_contract_seal_subject_root_accounted(m, out, NULL);
 }
 
+/* DIST-COMMIT subject root (docs/DIST-SEAL-V1.md): binds the law-free public
+ * body bytes to the canonical redacted law commitments (iface hash, body
+ * hash, budget, fuel used, result kind, verdict per law, in master order).
+ * Cell indices and law names are deliberately excluded: the distribution
+ * artifact must not disclose them. */
+#define AXI_SEAL_DIST_COMMIT_BYTES 88u /* 32 + 32 + 8 + 8 + 4 + 4 */
+
+int axb_contract_seal_dist_subject_root_accounted(const axb_contract_mod *m,
+                                                  uint8_t out[32],
+                                                  axi_mem_account *account)
+{
+    static const char domain[] = "AXI-SEAL-DIST-SUBJECT-v1";
+    uint8_t *body = NULL, *preimage = NULL;
+    uint8_t hash[32];
+    size_t body_len = 0, preimage_len, commits_len;
+    uint32_t i;
+    if (!m || !out || !m->seal.present
+            || m->seal.law_count == 0 || m->seal.law_count > AXPC_MAX_LAWS)
+        return 1;
+    if (axb_contract_v7_encode_profile_accounted(
+            m, 0, 0, &body, &body_len, account) != 0) goto bad;
+    commits_len = (size_t)m->seal.law_count * AXI_SEAL_DIST_COMMIT_BYTES;
+    if (body_len > (size_t)-1 - (sizeof domain - 1) - commits_len) {
+        if (account) (void)axi_mem_alloc(account, (size_t)-1);
+        goto bad;
+    }
+    preimage_len = sizeof domain - 1 + body_len + commits_len;
+    preimage = account ? axi_mem_alloc(account, preimage_len)
+                       : axi_malloc(preimage_len);
+    if (!preimage) goto bad;
+    memcpy(preimage, domain, sizeof domain - 1);
+    memcpy(preimage + sizeof domain - 1, body, body_len);
+    {
+        uint8_t *p = preimage + sizeof domain - 1 + body_len;
+        for (i = 0; i < m->seal.law_count; i++) {
+            const axb_seal_law *law = &m->seal.laws[i];
+            uint32_t j;
+            memcpy(p, law->iface_hash, 32); p += 32;
+            memcpy(p, law->body_hash, 32); p += 32;
+            for (j = 0; j < 8; j++) *p++ = (uint8_t)(law->budget >> (8u * j));
+            for (j = 0; j < 8; j++) *p++ = (uint8_t)(law->fuel_used >> (8u * j));
+            for (j = 0; j < 4; j++) *p++ = (uint8_t)(law->result_kind >> (8u * j));
+            for (j = 0; j < 4; j++) *p++ = (uint8_t)(law->verdict >> (8u * j));
+        }
+    }
+    axi_sha256(preimage, preimage_len, hash);
+    if (!account_free_preserve_failure(account, preimage)) goto bad_body;
+    preimage = NULL;
+    if (!account_free_preserve_failure(account, body)) return 1;
+    memcpy(out, hash, sizeof hash);
+    return 0;
+bad_body:
+    preimage = NULL;
+bad:
+    (void)account_free_preserve_failure(account, preimage);
+    (void)account_free_preserve_failure(account, body);
+    return 1;
+}
+
+int axb_contract_seal_dist_subject_root(const axb_contract_mod *m, uint8_t out[32])
+{
+    return axb_contract_seal_dist_subject_root_accounted(m, out, NULL);
+}
+
 static int contract_size_add(size_t left, size_t right, size_t *out)
 {
     if (!out || right > (size_t)-1 - left) return 0;
@@ -1169,7 +1233,27 @@ static int axpc_decode(axb_seal_certificate *out, const uint8_t *bytes,
     for (i = 0; i < cert.law_count; i++) {
         axb_seal_law *law = &cert.laws[i];
         char *name;
+        uint32_t name_len;
         law->cell_index = rb_u32(&r);
+        /* DIST-COMMIT redacts law names: a zero-length name is canonical
+         * only under maturity DIST. Every other maturity keeps the exact
+         * non-empty rule (INV-387). */
+        name_len = rb_u32(&r);
+        if (!r.err && name_len == 0 && cert.maturity == AXPC_MATURITY_DIST) {
+            law->name.p = "";
+            law->name.len = 0;
+            if (!rb_need(&r, 64)) goto done;
+            memcpy(law->iface_hash, bytes + r.off, 32); r.off += 32;
+            memcpy(law->body_hash, bytes + r.off, 32); r.off += 32;
+            law->budget = rb_u64(&r);
+            law->fuel_used = rb_u64(&r);
+            law->result_kind = rb_u32(&r);
+            law->verdict = rb_u32(&r);
+            if (r.err) goto done;
+            continue;
+        }
+        if (r.err) goto done;
+        r.off -= 4; /* re-read through the exact string door */
         name = contract_read_string(&r, AXB_MANIFEST_MAX_NAME, arena);
         if (!name || !rb_need(&r, 64)) goto done;
         law->name.p = name;

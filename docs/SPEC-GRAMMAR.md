@@ -254,6 +254,10 @@ AXI-XNNN path:line:col message | fix: canonical correction
 
 - `axi seal cell.axs -o cell.axb`: runs EVERY `law_*` cell on the VM
   (default fuel) and emits bytecode only if each judges `bool true`.
+- `axi seal-dist cell.axs -o cell.axb`: runs the same laws, then emits a
+  law-free body whose AXPC certificate (maturity DIST-COMMIT, docs/
+  DIST-SEAL-V1.md) commits to them by hash only. `axi check-dist`
+  verifies that binding; DIST never satisfies proof-required admission.
 - No `law_*` = refusal AXI-S001. False law or trap = refusal AXI-S002.
 - Truly fail-closed: refusal leaves NO `.axb` on disk — the gate
   checks for the artifact's absence, not just the rc.

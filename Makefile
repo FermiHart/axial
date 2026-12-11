@@ -32,7 +32,7 @@ AUTHORITY_BUILD := $(abspath $(BUILD))/audit80-security
 RUNTIME_CHECKS := runtime_workloads runtime_lifecycle runtime_memory runtime_stack runtime_concurrency runtime_concurrency_uncached runtime_concurrency_software runtime_io_faults runtime_recovery
 TSAN_CHECKS := runtime_concurrency runtime_concurrency_uncached runtime_concurrency_software
 
-.PHONY: all dev release demo gate-fast gate-cli gate-audit gate-identity gate-frontend gate-frontend40 gate-frontend80 gate-numeric gate-security gate-authority-build gate-authority gate-workers gate-compiler gate-runtime gate-tsan gate bench perf-check clean FORCE
+.PHONY: all dev release demo gate-fast gate-cli gate-dist gate-audit gate-identity gate-frontend gate-frontend40 gate-frontend80 gate-numeric gate-security gate-authority-build gate-authority gate-workers gate-compiler gate-runtime gate-tsan gate bench perf-check clean FORCE
 all: dev
 dev: $(AXI)
 release:
@@ -78,6 +78,9 @@ gate-fast: dev
 
 gate-cli: dev
 	AXI=$(abspath $(AXI)) sh tests/audit40/cli.sh
+
+gate-dist: dev
+	AXI=$(abspath $(AXI)) sh tests/dist-seal.sh
 
 gate-audit: $(AUDIT_BIN)
 	@set -e; for test in $(AUDIT_BIN); do "$$test"; done
@@ -129,7 +132,7 @@ gate-runtime:
 gate-tsan:
 	$(PYTHON) tools/audit80-runtime-bench.py check --source='$(CURDIR)' --output='$(abspath $(BUILD))/audit80-tsan' --cc='$(HOSTCC)' --cppflags='$(CPPFLAGS)' --cflags='$(TSAN_CFLAGS)' --ldflags='$(TSAN_LDFLAGS)' --only $(TSAN_CHECKS)
 
-gate: gate-identity gate-fast gate-cli gate-audit gate-frontend gate-numeric gate-security gate-authority gate-workers gate-compiler gate-runtime
+gate: gate-identity gate-fast gate-cli gate-dist gate-audit gate-frontend gate-numeric gate-security gate-authority gate-workers gate-compiler gate-runtime
 
 # Build probes only; measurements are opt-in and have no speed thresholds.
 bench: $(BUILD)/audit40/embed $(BUILD)/audit40/seal $(BUILD)/audit40/runtime_bench

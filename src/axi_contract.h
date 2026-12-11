@@ -15,6 +15,7 @@
 #define AXPC_MAGIC "AXPC"
 #define AXPC_VERSION 1u
 #define AXPC_MATURITY_CHECKED 1u
+#define AXPC_MATURITY_DIST    2u
 #define AXPC_RESULT_BOOL 4u
 #define AXPC_VERDICT_TRUE 1u
 #define AXPC_MAX_BYTES (16u * 1024u)
@@ -120,6 +121,12 @@ int axb_contract_seal_subject_root(const axb_contract_mod *m, uint8_t out[32]);
 int axb_contract_seal_subject_root_accounted(const axb_contract_mod *m,
                                               uint8_t out[32],
                                               axi_mem_account *account);
+/* DIST-COMMIT subject: binds the public (law-free) body bytes to the
+ * canonical law commitments. See docs/DIST-SEAL-V1.md. */
+int axb_contract_seal_dist_subject_root(const axb_contract_mod *m, uint8_t out[32]);
+int axb_contract_seal_dist_subject_root_accounted(const axb_contract_mod *m,
+                                                   uint8_t out[32],
+                                                   axi_mem_account *account);
 int axb_contract_seal_verify(const axb_contract_mod *m, int execute);
 int axb_contract_seal_verify_accounted(const axb_contract_mod *m, int execute,
                                         axi_mem_account *account);
@@ -134,12 +141,16 @@ int cmd_migrate_contract_v5(const char *legacy_path, const char *source_path,
                             const char *signing_key_path);
 int cmd_seal_contract_signed(const char *in, const char *out_path,
                              const char *signing_key_path);
+int cmd_seal_dist_contract_signed(const char *in, const char *out_path,
+                                  const char *signing_key_path);
 int cmd_dis_contract_trusted(const char *path, const char *trusted_key_path);
 int cmd_inspect_contract_trusted(const char *path,
                                  const char *trusted_key_path);
 int cmd_verify_contract_trusted(const char *path,
                                 const char *trusted_key_path);
 int cmd_check_seal_contract_trusted(const char *path,
+                                    const char *trusted_key_path);
+int cmd_check_dist_contract_trusted(const char *path,
                                     const char *trusted_key_path);
 int cmd_bind_contract_trusted(const char *path, const char *source_path,
                               const char *trusted_key_path);
