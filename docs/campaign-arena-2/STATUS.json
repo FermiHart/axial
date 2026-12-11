@@ -179,7 +179,9 @@
     {
       "id": "W55",
       "title": "Season 1 catalog (>=50 calibrated)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (season1.test.cjs)",
+      "evidence": "50 entries (20 policy/12 fragment/10 crypto/8 math), sources axi-check clean, seeded recompute + byte-identical regeneration"
     },
     {
       "id": "W56",
@@ -207,5 +209,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W55"
+  "next": "W56"
 }
