@@ -81,7 +81,9 @@
     {
       "id": "W41",
       "title": "Model provider adapters",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (providers.test.cjs)",
+      "evidence": "openai-compatible/anthropic/google adapters with fake-fetch tests, cost accounting, env factory; /providers/complete admin route; suite 46/46"
     },
     {
       "id": "W42",
@@ -179,5 +181,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W41"
+  "next": "W42"
 }
