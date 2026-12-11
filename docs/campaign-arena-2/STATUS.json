@@ -123,7 +123,9 @@
     {
       "id": "W47",
       "title": "Frontend: replay viewer",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (host+frontend)",
+      "evidence": "per-attempt history + detail endpoint + attempt replay (axi episodes and seeded recompute); viewer page; suite 54/54"
     },
     {
       "id": "W48",
@@ -191,5 +193,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W47"
+  "next": "W48"
 }
