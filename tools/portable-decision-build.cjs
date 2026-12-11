@@ -6,7 +6,12 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
-const binary = path.join(root, 'build', 'portable-decision-export');
+// The active build directory may differ from ./build (sanitizer/release
+// variants of the native gate). AXIAL_BUILD_DIR lets a caller that already
+// built into its own BUILD tree reuse those objects instead of forcing a
+// second, racy nested build into ./build. Default keeps the historic path.
+const buildDir = path.resolve(root, process.env.AXIAL_BUILD_DIR || 'build');
+const binary = path.join(buildDir, 'portable-decision-export');
 function coreDigest() {
   const files = [];
   function collect(directory) {
@@ -32,19 +37,19 @@ function run(command, args, options = {}) {
 }
 function build() {
   const digest = coreDigest();
-  run('make', ['-j4', 'dev']);
+  run('make', ['-j4', 'BUILD=' + buildDir, 'dev']);
   if (coreDigest() !== digest) throw new Error('compiler source changed during build');
   const objects = fs.readdirSync(path.join(root, 'src'))
     .filter(n => n.endsWith('.c') && n !== 'axi_main.c' && n !== 'axi_dossier_main.c')
-    .sort().map(n => path.join('build', 'src', n.replace(/\.c$/, '.o')));
+    .sort().map(n => path.join(buildDir, 'src', n.replace(/\.c$/, '.o')));
   run(process.env.HOSTCC || 'cc', ['-std=c99', '-O1', '-Wall', '-Wextra', '-Werror',
     '-D_POSIX_C_SOURCE=200809L', '-D_DARWIN_C_SOURCE', '-Isrc', '-Iinclude', '-Ivendor',
     '-DAXIAL_PORTABLE_CORE_DIGEST="' + digest + '"',
-    'tools/portable-decision-export.c', ...objects, 'build/vendor/ed25519.o', '-lm', '-o', binary]);
+    'tools/portable-decision-export.c', ...objects, path.join(buildDir, 'vendor', 'ed25519.o'), '-lm', '-o', binary]);
   return binary;
 }
 function exportPolicy(source) {
-  run(path.join(root, 'build', 'axi'), ['check', path.resolve(source)]);
+  run(path.join(buildDir, 'axi'), ['check', path.resolve(source)]);
   const text = run(binary, ['export', path.resolve(source)]);
   const program = JSON.parse(text);
   if (program.compilerSourceDigest !== coreDigest()) throw new Error('exporter compiler identity is stale; rebuild first');
