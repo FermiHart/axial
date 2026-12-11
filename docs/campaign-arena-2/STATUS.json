@@ -116,7 +116,9 @@
     {
       "id": "W46",
       "title": "Frontend: solver flow",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (frontend.test.cjs)",
+      "evidence": "solve page with duel-open + kind-routed submit + budget/verdict meter; suite 53/53"
     },
     {
       "id": "W47",
@@ -189,5 +191,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W46"
+  "next": "W47"
 }
