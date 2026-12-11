@@ -88,7 +88,9 @@
     {
       "id": "W42",
       "title": "Agent harness inside sandbox",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (agent.test.cjs)",
+      "evidence": "mock provider loop: sandboxed wrong script, feedback, correct script settles; /agent/solve route; suite 47/47"
     },
     {
       "id": "W43",
@@ -181,5 +183,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W42"
+  "next": "W43"
 }
