@@ -137,12 +137,16 @@
     {
       "id": "W49",
       "title": "Public rankings pages",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (frontend+host)",
+      "evidence": "public rankings page + solver detail endpoint (wins/spend/fuel/duels); suite 57/57"
     },
     {
       "id": "W50",
       "title": "Block E checkpoint",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "checkpoint: CHECKPOINT-E.md + audit CI on push",
+      "evidence": "Block E complete: providers, agent harness, live panel, browser flows, closed-beta cut. Live provider keys are deployment config (adapters proven vs fake-fetch/mocks)."
     },
     {
       "id": "W51",
@@ -195,5 +199,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W49"
+  "next": "W51"
 }
