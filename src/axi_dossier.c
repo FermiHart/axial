@@ -443,7 +443,8 @@ static int d_parse_certificate(d_reader *r, size_t end,
     cert->aggregate_budget = d_u64(r);
     cert->aggregate_fuel = d_u64(r);
     cert->law_count = d_u32(r);
-    if (r->failure->code || cert->version != 1 || cert->maturity != 1
+    if (r->failure->code || cert->version != 1
+            || (cert->maturity != 1 && cert->maturity != 2)
             || cert->law_count == 0 || cert->law_count > D_LAWS_MAX) {
         d_set_failure(r->failure, "DOS-028", r->off,
                       "AXPC version, maturity or law count is not canonical");
@@ -452,10 +453,23 @@ static int d_parse_certificate(d_reader *r, size_t end,
     for (i = 0; i < cert->law_count; i++) {
         d_cert_law *law = &cert->laws[i];
         law->cell_index = d_u32(r);
-        if (!d_read_slice(r, D_NAME_MAX, &law->name,
-                          "invalid AXPC law name")
-                || !d_name_ok(law->name, 0, 0)
-                || !d_need(r, 64, "truncated AXPC law hashes"))
+        if (cert->maturity == 2) {
+            /* DIST-COMMIT: law names are redacted by construction; a
+             * zero-length name is canonical only under maturity 2. */
+            uint32_t nlen = d_u32(r);
+            if (r->failure->code || nlen != 0) {
+                d_set_failure(r->failure, "DOS-028", r->off,
+                              "DIST law commitment name is not redacted");
+                return 0;
+            }
+            law->name.p = r->p + r->off;
+            law->name.n = 0;
+        } else if (!d_read_slice(r, D_NAME_MAX, &law->name,
+                                 "invalid AXPC law name")
+                   || !d_name_ok(law->name, 0, 0)) {
+            return 0;
+        }
+        if (!d_need(r, 64, "truncated AXPC law hashes"))
             return 0;
         memcpy(law->iface_hash, r->p + r->off, 32); r->off += 32;
         memcpy(law->body_hash, r->p + r->off, 32); r->off += 32;
@@ -1112,6 +1126,62 @@ static int d_verify_certificate(const d_module *m, d_failure *failure)
     if (memcmp(want, cert->protocol_id, 32) != 0) goto bad;
     d_checker_semantics_root(want);
     if (memcmp(want, cert->semantics_root, 32) != 0) goto bad;
+    if (cert->maturity == 2) {
+        /* DIST-COMMIT (docs/DIST-SEAL-V1.md): bind the law-free observed
+         * body to the redacted commitments. No law cell may be present;
+         * execution remains UNOBSERVED — the dossier never invents proof. */
+        static const char dist_domain[] = "AXI-SEAL-DIST-SUBJECT-v1";
+        size_t commits_len = (size_t)cert->law_count * 88u;
+        size_t dist_len;
+        uint8_t *dist_pre;
+        if (m->certificate_offset > (size_t)-1 - (sizeof dist_domain - 1)
+                - 4 - commits_len)
+            return -1;
+        dist_len = sizeof dist_domain - 1 + m->certificate_offset + 4 + commits_len;
+        dist_pre = (uint8_t *)malloc(dist_len);
+        if (!dist_pre) return -1;
+        memcpy(dist_pre, dist_domain, sizeof dist_domain - 1);
+        memcpy(dist_pre + sizeof dist_domain - 1, m->body,
+               m->certificate_offset);
+        memset(dist_pre + sizeof dist_domain - 1 + m->certificate_offset, 0, 4);
+        {
+            uint8_t *p = dist_pre + sizeof dist_domain - 1
+                         + m->certificate_offset + 4;
+            for (i = 0; i < cert->law_count; i++) {
+                const d_cert_law *law = &cert->laws[i];
+                uint32_t j;
+                memcpy(p, law->iface_hash, 32); p += 32;
+                memcpy(p, law->body_hash, 32); p += 32;
+                for (j = 0; j < 8; j++) *p++ = (uint8_t)(law->budget >> (8u * j));
+                for (j = 0; j < 8; j++) *p++ = (uint8_t)(law->fuel_used >> (8u * j));
+                for (j = 0; j < 4; j++) *p++ = (uint8_t)(law->result_kind >> (8u * j));
+                for (j = 0; j < 4; j++) *p++ = (uint8_t)(law->verdict >> (8u * j));
+            }
+        }
+        axi_sha256(dist_pre, dist_len, want);
+        free(dist_pre);
+        if (memcmp(want, cert->subject_root, 32) != 0) goto bad;
+        for (i = 0; i < m->ncells; i++) {
+            if (m->cells[i].name.n >= 4
+                    && memcmp(m->cells[i].name.p, "law_", 4) == 0)
+                goto bad;
+        }
+        for (i = 0; i < cert->law_count; i++) {
+            const d_cert_law *law = &cert->laws[i];
+            if (law->cell_index != i || law->name.n != 0
+                    || law->budget > D_CERT_FUEL_MAX
+                    || law->fuel_used > law->budget
+                    || law->result_kind != 4 || law->verdict != 1
+                    || budget_sum > D_CERT_FUEL_MAX - law->budget
+                    || fuel_sum > D_CERT_FUEL_MAX - law->fuel_used)
+                goto bad;
+            budget_sum += law->budget;
+            fuel_sum += law->fuel_used;
+        }
+        if (budget_sum != cert->aggregate_budget
+                || fuel_sum != cert->aggregate_fuel) goto bad;
+        return 1;
+    }
     if (m->certificate_offset > (size_t)-1 - (sizeof domain - 1) - 4)
         return -1;
     preimage_len = sizeof domain - 1 + m->certificate_offset + 4;
@@ -1369,7 +1439,9 @@ static int d_render_accepted(const d_module *m, const char *sig_status,
     d_buf_str(&b, ",\"compiler_hash\":"); d_buf_hex(&b, m->compiler_hash, 32);
     d_buf_str(&b, ",\"body_hash\":"); d_buf_hex(&b, m->body_hash, 32);
     d_buf_str(&b, "},\"seal\":{\"maturity\":");
-    d_buf_json_cstr(&b, m->certificate.present ? "CHECKED" : "UNCHECKED");
+    d_buf_json_cstr(&b, !m->certificate.present ? "UNCHECKED"
+                    : m->certificate.maturity == 2 ? "DIST-COMMIT"
+                    : "CHECKED");
     d_buf_str(&b, ",\"execution\":");
     d_buf_json_cstr(&b, "UNOBSERVED");
     if (m->certificate.present) {

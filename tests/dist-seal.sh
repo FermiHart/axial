@@ -107,6 +107,26 @@ if "$AXI_REAL" run "$DIST_AXB" law_case_bypass_exists --trusted-key "$PUB" >/dev
     fail "a law cell is runnable from the dist artifact"
 fi
 
+# --- Dossier observer (W02): DIST reported honestly, never as CHECKED. ---
+DOSSIER=${DOSSIER:-$(dirname "$AXI_REAL")/axi-dossier}
+[ -x "$DOSSIER" ] || fail "axi-dossier binary missing (gate-dist builds it)"
+PKHEX=$(od -An -tx1 -v "$PUB" | tr -d ' \n')
+dist_dos=$("$DOSSIER" "$DIST_AXB" --trust-pk "$PKHEX") \
+    || fail "dossier refused a fresh dist artifact"
+case "$dist_dos" in
+    *'"maturity":"DIST-COMMIT"'*'"execution":"UNOBSERVED"'*'"name":""'*) ;;
+    *) fail "dossier did not report DIST-COMMIT/UNOBSERVED/redacted names" ;;
+esac
+case "$dist_dos" in
+    *"law_case"*) fail "dossier disclosed a redacted law name" ;;
+esac
+master_dos=$("$DOSSIER" "$MASTER_AXB" --trust-pk "$PKHEX") \
+    || fail "dossier refused the CHECKED master"
+case "$master_dos" in
+    *'"maturity":"CHECKED"'*) ;;
+    *) fail "dossier did not report CHECKED for the master" ;;
+esac
+
 # --- Tampering breaks the commitment binding. ---
 cp "$DIST_AXB" "$TMPD/tampered.axb"
 printf '\377' | dd of="$TMPD/tampered.axb" bs=1 seek=40 count=1 conv=notrunc 2>/dev/null

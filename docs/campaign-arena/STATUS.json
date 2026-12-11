@@ -8,37 +8,160 @@
     "note": "DIST-COMMIT distribution profile landed on main"
   },
   "waves": [
-    {"id": "W01", "title": "Arena control cells as gated examples", "state": "DONE",
-     "gate": "gate-arena", "evidence": "axi check 5/5 cells; portable-decision JS verdicts (allow/LawsRed/IdentityUnknown/RecorderUnavailable, allow/BudgetExceeded/IsolationUnverified, allow/FlagMismatch/ReplayMismatch/GraderTampered); native cap_mask 0->1, 2->3, 99->0; duel_budget_fits true/false at cap boundary"},
-    {"id": "W02", "title": "Dossier observer DIST-COMMIT support", "state": "PENDING"},
-    {"id": "W03", "title": "Embed DIST admission regression", "state": "PENDING"},
-    {"id": "W04", "title": "E1 bitwise arena-mask profile", "state": "PENDING"},
-    {"id": "W05", "title": "mask_within native validator cell", "state": "PENDING"},
-    {"id": "W06", "title": "seal/seal-dist from .axi source", "state": "PENDING"},
-    {"id": "W07", "title": "Signed arena policy admission + revocation", "state": "PENDING"},
-    {"id": "W08", "title": "Recorder/replay facts from real episodes", "state": "PENDING"},
-    {"id": "W09", "title": "Performance evidence wave", "state": "PENDING"},
-    {"id": "W10", "title": "Block I checkpoint audit", "state": "PENDING"},
-    {"id": "W11", "title": "Arena host scaffold (thin)", "state": "PENDING"},
-    {"id": "W12", "title": "Duel runner + accounting", "state": "PENDING"},
-    {"id": "W13", "title": "Grader facts service", "state": "PENDING"},
-    {"id": "W14", "title": "Duel API wiring", "state": "PENDING"},
-    {"id": "W15", "title": "Replay/dispute endpoint", "state": "PENDING"},
-    {"id": "W16", "title": "Profiles + Pareto ranking", "state": "PENDING"},
-    {"id": "W17", "title": "Creator pipeline (seal-dist gate)", "state": "PENDING"},
-    {"id": "W18", "title": "Defender mode + mutation battery", "state": "PENDING"},
-    {"id": "W19", "title": "Calibration panel facts", "state": "PENDING"},
-    {"id": "W20", "title": "Block II end-to-end checkpoint", "state": "PENDING"},
-    {"id": "W21", "title": "E3 string builtins profile", "state": "PENDING"},
-    {"id": "W22", "title": "policy_break defender season", "state": "PENDING"},
-    {"id": "W23", "title": "E4 bounded bytes iteration profile", "state": "PENDING"},
-    {"id": "W24", "title": "Fragment challenges v1", "state": "PENDING"},
-    {"id": "W25", "title": "E6 seeded numeric instances", "state": "PENDING"},
-    {"id": "W26", "title": "Crypto-break seed challenges", "state": "PENDING"},
-    {"id": "W27", "title": "Math duel season 1", "state": "PENDING"},
-    {"id": "W28", "title": "Private vault pilot", "state": "PENDING"},
-    {"id": "W29", "title": "Arena self red-team audit", "state": "PENDING"},
-    {"id": "W30", "title": "Campaign checkpoint + next-30 backlog", "state": "PENDING"}
+    {
+      "id": "W01",
+      "title": "Arena control cells as gated examples",
+      "state": "DONE",
+      "gate": "gate-arena",
+      "evidence": "axi check 5/5 cells; portable-decision JS verdicts (allow/LawsRed/IdentityUnknown/RecorderUnavailable, allow/BudgetExceeded/IsolationUnverified, allow/FlagMismatch/ReplayMismatch/GraderTampered); native cap_mask 0->1, 2->3, 99->0; duel_budget_fits true/false at cap boundary"
+    },
+    {
+      "id": "W02",
+      "title": "Dossier observer DIST-COMMIT support",
+      "state": "DONE",
+      "gate": "gate-dist",
+      "evidence": "axi-dossier built by gate-dist; DIST-COMMIT/UNOBSERVED/redacted names verified; CHECKED master still reported"
+    },
+    {
+      "id": "W03",
+      "title": "Embed DIST admission regression",
+      "state": "PENDING"
+    },
+    {
+      "id": "W04",
+      "title": "E1 bitwise arena-mask profile",
+      "state": "PENDING"
+    },
+    {
+      "id": "W05",
+      "title": "mask_within native validator cell",
+      "state": "PENDING"
+    },
+    {
+      "id": "W06",
+      "title": "seal/seal-dist from .axi source",
+      "state": "PENDING"
+    },
+    {
+      "id": "W07",
+      "title": "Signed arena policy admission + revocation",
+      "state": "PENDING"
+    },
+    {
+      "id": "W08",
+      "title": "Recorder/replay facts from real episodes",
+      "state": "PENDING"
+    },
+    {
+      "id": "W09",
+      "title": "Performance evidence wave",
+      "state": "PENDING"
+    },
+    {
+      "id": "W10",
+      "title": "Block I checkpoint audit",
+      "state": "PENDING"
+    },
+    {
+      "id": "W11",
+      "title": "Arena host scaffold (thin)",
+      "state": "PENDING"
+    },
+    {
+      "id": "W12",
+      "title": "Duel runner + accounting",
+      "state": "PENDING"
+    },
+    {
+      "id": "W13",
+      "title": "Grader facts service",
+      "state": "PENDING"
+    },
+    {
+      "id": "W14",
+      "title": "Duel API wiring",
+      "state": "PENDING"
+    },
+    {
+      "id": "W15",
+      "title": "Replay/dispute endpoint",
+      "state": "PENDING"
+    },
+    {
+      "id": "W16",
+      "title": "Profiles + Pareto ranking",
+      "state": "PENDING"
+    },
+    {
+      "id": "W17",
+      "title": "Creator pipeline (seal-dist gate)",
+      "state": "PENDING"
+    },
+    {
+      "id": "W18",
+      "title": "Defender mode + mutation battery",
+      "state": "PENDING"
+    },
+    {
+      "id": "W19",
+      "title": "Calibration panel facts",
+      "state": "PENDING"
+    },
+    {
+      "id": "W20",
+      "title": "Block II end-to-end checkpoint",
+      "state": "PENDING"
+    },
+    {
+      "id": "W21",
+      "title": "E3 string builtins profile",
+      "state": "PENDING"
+    },
+    {
+      "id": "W22",
+      "title": "policy_break defender season",
+      "state": "PENDING"
+    },
+    {
+      "id": "W23",
+      "title": "E4 bounded bytes iteration profile",
+      "state": "PENDING"
+    },
+    {
+      "id": "W24",
+      "title": "Fragment challenges v1",
+      "state": "PENDING"
+    },
+    {
+      "id": "W25",
+      "title": "E6 seeded numeric instances",
+      "state": "PENDING"
+    },
+    {
+      "id": "W26",
+      "title": "Crypto-break seed challenges",
+      "state": "PENDING"
+    },
+    {
+      "id": "W27",
+      "title": "Math duel season 1",
+      "state": "PENDING"
+    },
+    {
+      "id": "W28",
+      "title": "Private vault pilot",
+      "state": "PENDING"
+    },
+    {
+      "id": "W29",
+      "title": "Arena self red-team audit",
+      "state": "PENDING"
+    },
+    {
+      "id": "W30",
+      "title": "Campaign checkpoint + next-30 backlog",
+      "state": "PENDING"
+    }
   ],
-  "next": "W02"
+  "next": "W03"
 }

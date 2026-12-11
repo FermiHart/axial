@@ -45,6 +45,9 @@ $(AXI): $(AXI_OBJ)
 $(DEMO): $(DEMO_OBJ)
 	$(HOSTCC) $(LDFLAGS) -o $@ $(DEMO_OBJ) $(LDLIBS)
 
+$(BUILD)/axi-dossier: $(CORE_OBJ) $(BUILD)/src/axi_dossier_main.o
+	$(HOSTCC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
+
 $(BUILD)/audit40/%: $(BUILD)/tests/audit40/%.o $(CORE_OBJ)
 	@mkdir -p $(dir $@)
 	$(HOSTCC) $(LDFLAGS) -o $@ $^ $(LDLIBS)
@@ -79,8 +82,8 @@ gate-fast: dev
 gate-cli: dev
 	AXI=$(abspath $(AXI)) sh tests/audit40/cli.sh
 
-gate-dist: dev
-	AXI=$(abspath $(AXI)) sh tests/dist-seal.sh
+gate-dist: dev $(BUILD)/axi-dossier
+	AXI=$(abspath $(AXI)) DOSSIER=$(abspath $(BUILD)/axi-dossier) sh tests/dist-seal.sh
 
 gate-arena: dev
 	AXI=$(abspath $(AXI)) sh tests/arena-cells.sh
