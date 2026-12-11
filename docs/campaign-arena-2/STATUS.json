@@ -53,7 +53,9 @@
     {
       "id": "W37",
       "title": "Rate limits + attempt economics",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (ratelimit + redteam)",
+      "evidence": "token bucket 429 on sandbox route; duel locks after 3 denied attempts (409 DuelLocked on 4th, even correct); suite 35/35"
     },
     {
       "id": "W38",
@@ -171,5 +173,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W37"
+  "next": "W38"
 }
