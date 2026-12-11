@@ -151,7 +151,9 @@
     {
       "id": "W21",
       "title": "E3 string builtins profile",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-fast + gate-arena",
+      "evidence": "text.len/lower/slice/find pure builtins (namespace text.* avoided str type-keyword collision, found by parser probe); lower uses VM scratch; slice clamps, find -1 absent; types fixture + execution probe green; gate-fast 70 PASS"
     },
     {
       "id": "W22",
@@ -199,5 +201,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W21"
+  "next": "W22"
 }

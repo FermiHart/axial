@@ -21,5 +21,9 @@
  X("bits.and", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
  X("bits.or", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
  X("bits.xor", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
- X("bits.not", 1, U64, UNIT, UNIT, U64, CAP_NONE, NULL, 0)
+ X("bits.not", 1, U64, UNIT, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("text.len", 1, STR, UNIT, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("text.lower", 1, STR, UNIT, UNIT, STR, CAP_NONE, NULL, 0) \
+ X("text.slice", 3, STR, U64, U64, STR, CAP_NONE, NULL, 0) \
+ X("text.find", 2, STR, STR, UNIT, I64, CAP_NONE, NULL, 0)
 #endif

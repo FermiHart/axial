@@ -100,6 +100,30 @@ EOF
 [ "$("$AXI_REAL" run "$TMPD/mask.axb" mask_within 0 0 --trusted-key "$PUB")" = "bool true" ] \
     || fail "mask_within empty mask"
 
+# text.* string profile (W21): lower/len/slice/find execute deterministically.
+cat > "$TMPD/strprobe.axi" <<'EOF'
+cell probe : fn(s: str) -> bool
+  fuel 10_000
+  pure
+{
+  let l = text.lower(s)
+  if l != "abc" { ret false }
+  let sl = text.slice(s, 1, 2)
+  if sl != "bC" { ret false }
+  let idx = text.find(s, "C")
+  let two = idx + -2
+  if two != -0 { ret false }
+  let missing = text.find(s, "z")
+  ret missing < -0
+}
+EOF
+"$AXI_REAL" compile "$TMPD/strprobe.axi" -o "$TMPD/strprobe.axb" \
+    --signing-key "$SEED" >/dev/null 2>&1 || fail "text probe compile failed"
+[ "$("$AXI_REAL" run "$TMPD/strprobe.axb" probe AbC --trusted-key "$PUB")" = "bool true" ] \
+    || fail "text probe (AbC)"
+[ "$("$AXI_REAL" run "$TMPD/strprobe.axb" probe xyz --trusted-key "$PUB")" = "bool false" ] \
+    || fail "text probe (xyz)"
+
 # Recorder/replay facts from a real episode (W08): the settle cell consumes
 # facts produced by axi run --record / axi replay under a recorder identity
 # distinct from the producer — never hand-waved booleans.

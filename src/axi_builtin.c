@@ -47,6 +47,10 @@ enum {
     BUILTIN_BITS_OR,
     BUILTIN_BITS_XOR,
     BUILTIN_BITS_NOT,
+    BUILTIN_TEXT_LEN,
+    BUILTIN_TEXT_LOWER,
+    BUILTIN_TEXT_SLICE,
+    BUILTIN_TEXT_FIND,
     BUILTIN_COUNT
 };
 /* C99 compile-time count check: the table is the registry plus the sentinel. */
@@ -65,7 +69,8 @@ static int builtin_index(const axi_builtin_info *bi)
 int axi_builtin_needs_json_scratch(const axi_builtin_info *bi)
 {
     int idx = builtin_index(bi);
-    return idx >= BUILTIN_JSON_GET && idx <= BUILTIN_JSON_KIND;
+    return (idx >= BUILTIN_JSON_GET && idx <= BUILTIN_JSON_KIND)
+        || idx == BUILTIN_TEXT_LOWER;
 }
 
 typedef char axi_path_buffer[PATH_MAX];
@@ -367,6 +372,68 @@ int axi_builtin_exec_info_cached(const axi_builtin_info *bi, const axi_vval *arg
         default:               value = ~args[0].bits; break;
         }
         out->kind = VB_U64; out->bits = value; out->s = NULL; out->slen = 0; return 0;
+    }
+    case BUILTIN_TEXT_LEN:
+    case BUILTIN_TEXT_LOWER:
+    case BUILTIN_TEXT_SLICE:
+    case BUILTIN_TEXT_FIND: {
+        /* String profile (campaign ARENA-30 W21): pure, total, clamped.
+         * text.slice clamps to bounds (never traps on range); text.find
+         * returns -1 when absent; str.lower copies into the invocation
+         * scratch the VM reserves for this builtin. */
+        if (args[0].kind != VB_STR) {
+            *errmsg = "string builtins require str arguments"; return -1;
+        }
+        if (idx == BUILTIN_TEXT_LEN) {
+            out->kind = VB_U64; out->bits = args[0].slen;
+            out->s = NULL; out->slen = 0; return 0;
+        }
+        if (idx == BUILTIN_TEXT_LOWER) {
+            uint32_t i;
+            if (!json_scratch || args[0].slen > json_scratch_cap) {
+                *errmsg = "text.lower scratch exhausted"; return -1;
+            }
+            for (i = 0; i < args[0].slen; i++) {
+                unsigned char c = (unsigned char)args[0].s[i];
+                json_scratch[i] = (char)((c >= 'A' && c <= 'Z') ? c + 32 : c);
+            }
+            v_set_str(out, json_scratch, args[0].slen);
+            return 0;
+        }
+        if (idx == BUILTIN_TEXT_SLICE) {
+            uint64_t start, count;
+            if (args[1].kind != VB_U64 || args[2].kind != VB_U64) {
+                *errmsg = "text.slice wants (str, u64, u64)"; return -1;
+            }
+            start = args[1].bits;
+            if (start > args[0].slen) start = args[0].slen;
+            count = args[2].bits;
+            if (count > args[0].slen - start) count = args[0].slen - start;
+            v_set_str(out, args[0].s + start, (uint32_t)count);
+            return 0;
+        }
+        /* BUILTIN_TEXT_FIND */
+        {
+            int64_t found = -1;
+            uint32_t i, nlen;
+            if (args[1].kind != VB_STR) {
+                *errmsg = "text.find wants (str, str)"; return -1;
+            }
+            nlen = args[1].slen;
+            if (nlen == 0) found = 0;
+            else if (nlen <= args[0].slen) {
+                for (i = 0; i + nlen <= args[0].slen; i++) {
+                    if (memcmp(args[0].s + i, args[1].s, nlen) == 0) {
+                        found = (int64_t)i;
+                        break;
+                    }
+                }
+            }
+            out->kind = VB_I64;
+            out->bits = (uint64_t)found;
+            out->s = NULL; out->slen = 0;
+            return 0;
+        }
     }
     default:
         break;
