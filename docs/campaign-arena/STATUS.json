@@ -81,52 +81,72 @@
     {
       "id": "W11",
       "title": "Arena host scaffold (thin)",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "host scaffold: AxialClient decision proxy + store; HTTP tests",
+      "gate": "arena host npm test"
     },
     {
       "id": "W12",
       "title": "Duel runner + accounting",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "native runner: cap_mask-derived caps, fuel accounting",
+      "gate": "arena host npm test"
     },
     {
       "id": "W13",
       "title": "Grader facts service",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "grader facts execute target + canonical checker",
+      "gate": "arena host npm test"
     },
     {
       "id": "W14",
       "title": "Duel API wiring",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "duel API: admit/grant/submit wired through cells",
+      "gate": "arena host npm test"
     },
     {
       "id": "W15",
       "title": "Replay/dispute endpoint",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "replay verified at submit + dispute endpoint",
+      "gate": "arena host npm test"
     },
     {
       "id": "W16",
       "title": "Profiles + Pareto ranking",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "rankings + Pareto (cost/fuel per solve)",
+      "gate": "arena host npm test"
     },
     {
       "id": "W17",
       "title": "Creator pipeline (seal-dist gate)",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "creator pipeline seal/seal-dist -> admit",
+      "gate": "arena host npm test"
     },
     {
       "id": "W18",
       "title": "Defender mode + mutation battery",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "defender battery + settle (weak deny, strong defended)",
+      "gate": "arena host npm test"
     },
     {
       "id": "W19",
       "title": "Calibration panel facts",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "calibration panel difficulty by execution",
+      "gate": "arena host npm test"
     },
     {
       "id": "W20",
       "title": "Block II end-to-end checkpoint",
-      "state": "PENDING"
+      "state": "DONE",
+      "evidence": "Block II checkpoint e2e lifecycle test (6/6 host tests)",
+      "gate": "arena host npm test"
     },
     {
       "id": "W21",
@@ -179,5 +199,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W11"
+  "next": "W21"
 }
