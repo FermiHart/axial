@@ -152,54 +152,72 @@
       "id": "W21",
       "title": "E3 string builtins profile",
       "state": "DONE",
-      "gate": "gate-fast + gate-arena",
-      "evidence": "text.len/lower/slice/find pure builtins (namespace text.* avoided str type-keyword collision, found by parser probe); lower uses VM scratch; slice clamps, find -1 absent; types fixture + execution probe green; gate-fast 70 PASS"
+      "gate": "gate-fast+gate-arena",
+      "evidence": "text.len/lower/slice/find builtins (text.* namespace avoids str keyword collision); types fixture + execution probe; gate-fast 70 PASS"
     },
     {
       "id": "W22",
       "title": "policy_break defender season",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-arena + host npm test",
+      "evidence": "text.rfind + math.to_u64 builtins; canonical defender patch (lower/basename/stem) replaces enumeration; battery extended with path/extension mutations"
     },
     {
       "id": "W23",
       "title": "E4 bounded bytes iteration profile",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-fast+gate-arena",
+      "evidence": "blob.len/get/slice builtins (blob.* namespace); bounded-iteration profile doc (recursion+fuel, 256-depth limit stated); recursive byte-sum fixture+probe; gate-fast 71 PASS"
     },
     {
       "id": "W24",
       "title": "Fragment challenges v1",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "host npm test",
+      "evidence": "fragment challenges: seeded shuffled 30-piece instances, hash+Axial checksum grading, settle through grade_settle"
     },
     {
       "id": "W25",
       "title": "E6 seeded numeric instances",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "host npm test",
+      "evidence": "seeded LCG (2^64) predict-next instances, hash-held expected, settle by recomputation facts"
     },
     {
       "id": "W26",
       "title": "Crypto-break seed challenges",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "host npm test",
+      "evidence": "repeating-key XOR instances with known prefix; stub solver settles allow"
     },
     {
       "id": "W27",
       "title": "Math duel season 1",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "host npm test",
+      "evidence": "math season: quad-residue + mod-inverse witness checking (BigInt), both settle allow in tests"
     },
     {
       "id": "W28",
       "title": "Private vault pilot",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "host npm test",
+      "evidence": "vault pilot: authorization-required gate, executed probes report"
     },
     {
       "id": "W29",
       "title": "Arena self red-team audit",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "host npm test (redteam)",
+      "evidence": "self red-team: tamper, law confidentiality, recorder forgery, budget exhaustion, cap escalation \u2014 all typed refusals; SELF-REDTEAM.md"
     },
     {
       "id": "W30",
       "title": "Campaign checkpoint + next-30 backlog",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "checkpoint",
+      "evidence": "REPORT.md; Block I audit CI green pre-checkpoint; host 16/16 tests; scoped deviations recorded (builtins-not-syntax W04, recursion-not-for W23, local reference host)"
     }
   ],
-  "next": "W22"
+  "next": "W31 (next campaign seed in REPORT.md)"
 }
