@@ -67,7 +67,9 @@
     {
       "id": "W09",
       "title": "Performance evidence wave",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "scripts/arena-perf.sh (evidence)",
+      "evidence": "docs/campaign-arena/evidence/W09.md: check 6 cells ~6ms/round, seal-dist ~16ms, seal ~16ms, trusted run ~7ms (fuel 14) on this host"
     },
     {
       "id": "W10",
@@ -175,5 +177,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W09"
+  "next": "W10"
 }
