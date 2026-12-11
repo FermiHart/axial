@@ -32,10 +32,8 @@ for cell in examples/arena/admit_challenge.axi examples/arena/grant_duel.axi \
 done
 
 # Portable door: export the three decision cells and evaluate verdicts.
-# AXIAL_BUILD_DIR: reuse the objects of the BUILD tree the caller (native
-# gate variants) already built, instead of forcing the exporter's default
-# ./build tree from inside an outer make.
-export AXIAL_BUILD_DIR=$(dirname "$AXI_REAL")
+# The exporter builds its own plain ./build tree (see the builder), so this
+# gate is safe under sanitizer/release outer builds.
 for name in admit_challenge grant_duel grade_settle; do
     if ! node tools/portable-decision-build.cjs "examples/arena/$name.axi" \
         "$TMPD/$name.json" >"$TMPD/build-$name.log" 2>&1; then

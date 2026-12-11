@@ -6,12 +6,18 @@ const path = require('node:path');
 const cp = require('node:child_process');
 const crypto = require('node:crypto');
 const root = path.resolve(__dirname, '..');
-// The active build directory may differ from ./build (sanitizer/release
-// variants of the native gate). AXIAL_BUILD_DIR lets a caller that already
-// built into its own BUILD tree reuse those objects instead of forcing a
-// second, racy nested build into ./build. Default keeps the historic path.
-const buildDir = path.resolve(root, process.env.AXIAL_BUILD_DIR || 'build');
+// The exporter always builds into ./build with plain flags. Reusing an
+// outer gate variant's tree (sanitizer/release) would mix object flavours
+// (e.g. -fno-pie sanitizer objects cannot link into this plaincc binary),
+// and BUILD/CFLAGS are part of the outer make's command line, so they
+// propagate here through MAKEFLAGS unless explicitly neutralised below.
+const buildDir = path.join(root, 'build');
 const binary = path.join(buildDir, 'portable-decision-export');
+const PLAIN_BUILD_ARGS = [
+  'BUILD=build',
+  'CFLAGS=-std=c99 -Wall -Wextra -Werror -O2 -D_POSIX_C_SOURCE=200809L -D_DARWIN_C_SOURCE',
+  'CPPFLAGS=', 'LDFLAGS=',
+];
 function coreDigest() {
   const files = [];
   function collect(directory) {
@@ -37,7 +43,7 @@ function run(command, args, options = {}) {
 }
 function build() {
   const digest = coreDigest();
-  run('make', ['-j4', 'BUILD=' + buildDir, 'dev']);
+  run('make', ['-j4', ...PLAIN_BUILD_ARGS, 'dev']);
   if (coreDigest() !== digest) throw new Error('compiler source changed during build');
   const objects = fs.readdirSync(path.join(root, 'src'))
     .filter(n => n.endsWith('.c') && n !== 'axi_main.c' && n !== 'axi_dossier_main.c')
