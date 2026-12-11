@@ -60,7 +60,9 @@
     {
       "id": "W38",
       "title": "Grader isolation, hash-only flag custody",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (custody.test.cjs)",
+      "evidence": "grader-worker subprocess path settles fragment/xor/lcg; persisted store scanned: no fragment secret, xor flag, or lcg expected in clear (hashes only)"
     },
     {
       "id": "W39",
@@ -173,5 +175,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W38"
+  "next": "W39"
 }
