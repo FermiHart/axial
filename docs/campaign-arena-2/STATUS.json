@@ -200,7 +200,9 @@
     {
       "id": "W58",
       "title": "Rollout gates",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (rollout.test.cjs)",
+      "evidence": "complete env passes all gates; placeholders/unshare/missing manifest each fail with typed reasons; suite 77/77"
     },
     {
       "id": "W59",
@@ -213,5 +215,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W58"
+  "next": "W59"
 }
