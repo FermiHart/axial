@@ -186,7 +186,9 @@
     {
       "id": "W56",
       "title": "Anti-cheat operations",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (ops.test.cjs)",
+      "evidence": "canary settle records hit (admin-only list, 403 for solver); runbook playbooks present; found+fixed GET admin-route ordering bug same-wave"
     },
     {
       "id": "W57",
@@ -209,5 +211,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W56"
+  "next": "W57"
 }
