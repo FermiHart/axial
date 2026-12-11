@@ -1,0 +1,1 @@
+AXI-T012 tests/types/bits_bad.axi:5:20 builtin bits.and argument 1 has type bool | fix: expected u64

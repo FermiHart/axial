@@ -17,5 +17,9 @@
  X("math.sub_checked", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
  X("math.mul_checked", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
  X("math.div_checked", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
- X("math.mod_checked", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0)
+ X("math.mod_checked", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("bits.and", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("bits.or", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("bits.xor", 2, U64, U64, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("bits.not", 1, U64, UNIT, UNIT, U64, CAP_NONE, NULL, 0)
 #endif

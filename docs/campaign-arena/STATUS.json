@@ -32,7 +32,9 @@
     {
       "id": "W04",
       "title": "E1 bitwise arena-mask profile",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-fast (types/bits_*)",
+      "evidence": "bits.and/or/xor/not pure builtins appended to registry (no opcode/ABI renumber); types fixtures valid+bool-arg diag AXI-T012; gate-fast 69 PASS; checker identity regenerated"
     },
     {
       "id": "W05",
@@ -165,5 +167,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W04"
+  "next": "W05"
 }

@@ -43,6 +43,10 @@ enum {
     BUILTIN_MATH_MUL_CHECKED,
     BUILTIN_MATH_DIV_CHECKED,
     BUILTIN_MATH_MOD_CHECKED,
+    BUILTIN_BITS_AND,
+    BUILTIN_BITS_OR,
+    BUILTIN_BITS_XOR,
+    BUILTIN_BITS_NOT,
     BUILTIN_COUNT
 };
 /* C99 compile-time count check: the table is the registry plus the sentinel. */
@@ -342,6 +346,25 @@ int axi_builtin_exec_info_cached(const axi_builtin_info *bi, const axi_vval *arg
                       status == AXI_ARITH_UNDERFLOW ? "u64 underflow" :
                       status == AXI_ARITH_DIVZERO ? "u64 division by zero" : "invalid arithmetic";
             return -1;
+        }
+        out->kind = VB_U64; out->bits = value; out->s = NULL; out->slen = 0; return 0;
+    }
+    case BUILTIN_BITS_AND:
+    case BUILTIN_BITS_OR:
+    case BUILTIN_BITS_XOR:
+    case BUILTIN_BITS_NOT: {
+        /* Arena-mask profile (campaign ARENA-30 W04): total u64 bitwise ops
+         * as pure builtins — the registry extension point exists precisely
+         * so new ops never renumber opcodes or the artifact ABI. */
+        uint64_t value;
+        for (int i = 0; i < arity; i++) if (args[i].kind != VB_U64) {
+            *errmsg = "bitwise builtins require u64 arguments"; return -1;
+        }
+        switch (idx) {
+        case BUILTIN_BITS_AND: value = args[0].bits & args[1].bits; break;
+        case BUILTIN_BITS_OR:  value = args[0].bits | args[1].bits; break;
+        case BUILTIN_BITS_XOR: value = args[0].bits ^ args[1].bits; break;
+        default:               value = ~args[0].bits; break;
         }
         out->kind = VB_U64; out->bits = value; out->s = NULL; out->slen = 0; return 0;
     }
