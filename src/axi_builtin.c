@@ -53,6 +53,9 @@ enum {
     BUILTIN_TEXT_FIND,
     BUILTIN_TEXT_RFIND,
     BUILTIN_MATH_TO_U64,
+    BUILTIN_BLOB_LEN,
+    BUILTIN_BLOB_GET,
+    BUILTIN_BLOB_SLICE,
     BUILTIN_COUNT
 };
 /* C99 compile-time count check: the table is the registry plus the sentinel. */
@@ -434,6 +437,44 @@ int axi_builtin_exec_info_cached(const axi_builtin_info *bi, const axi_vval *arg
             out->kind = VB_I64;
             out->bits = (uint64_t)found;
             out->s = NULL; out->slen = 0;
+            return 0;
+        }
+    }
+    case BUILTIN_BLOB_LEN:
+    case BUILTIN_BLOB_GET:
+    case BUILTIN_BLOB_SLICE: {
+        /* Bounded-iteration profile (campaign ARENA-30 W23): bytes access
+         * for fuel-bounded recursive scans. get traps out of range;
+         * slice clamps, mirroring text.slice. */
+        if (args[0].kind != VB_BYTES) {
+            *errmsg = "blob builtins require bytes arguments"; return -1;
+        }
+        if (idx == BUILTIN_BLOB_LEN) {
+            out->kind = VB_U64; out->bits = args[0].slen;
+            out->s = NULL; out->slen = 0; return 0;
+        }
+        if (idx == BUILTIN_BLOB_GET) {
+            if (args[1].kind != VB_U64) {
+                *errmsg = "blob.get wants (bytes, u64)"; return -1;
+            }
+            if (args[1].bits >= args[0].slen) {
+                *errmsg = "blob.get index out of range"; return -1;
+            }
+            out->kind = VB_U64;
+            out->bits = (unsigned char)args[0].s[args[1].bits];
+            out->s = NULL; out->slen = 0; return 0;
+        }
+        {
+            uint64_t start, count;
+            if (args[1].kind != VB_U64 || args[2].kind != VB_U64) {
+                *errmsg = "blob.slice wants (bytes, u64, u64)"; return -1;
+            }
+            start = args[1].bits;
+            if (start > args[0].slen) start = args[0].slen;
+            count = args[2].bits;
+            if (count > args[0].slen - start) count = args[0].slen - start;
+            out->kind = VB_BYTES; out->bits = 0;
+            out->s = args[0].s + start; out->slen = (uint32_t)count;
             return 0;
         }
     }

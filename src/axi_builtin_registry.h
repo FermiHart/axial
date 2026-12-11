@@ -27,5 +27,8 @@
  X("text.slice", 3, STR, U64, U64, STR, CAP_NONE, NULL, 0) \
  X("text.find", 2, STR, STR, UNIT, I64, CAP_NONE, NULL, 0) \
  X("text.rfind", 2, STR, STR, UNIT, I64, CAP_NONE, NULL, 0) \
- X("math.to_u64", 1, I64, UNIT, UNIT, U64, CAP_NONE, NULL, 0)
+ X("math.to_u64", 1, I64, UNIT, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("blob.len", 1, BYTES, UNIT, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("blob.get", 2, BYTES, U64, UNIT, U64, CAP_NONE, NULL, 0) \
+ X("blob.slice", 3, BYTES, U64, U64, BYTES, CAP_NONE, NULL, 0)
 #endif

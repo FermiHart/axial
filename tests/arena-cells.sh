@@ -127,6 +127,33 @@ EOF
 [ "$("$AXI_REAL" run "$TMPD/strprobe.axb" probe xyz --trusted-key "$PUB")" = "bool false" ] \
     || fail "text probe (xyz)"
 
+# Bounded iteration (W23): recursive fuel-priced scan over bytes.get.
+cat > "$TMPD/bytesprobe.axi" <<'EOF'
+cell sum_from : fn(data: bytes, i: u64) -> u64
+  fuel 100_000
+  pure
+{
+  let n = blob.len(data)
+  if i >= n { ret 0 }
+  let b = blob.get(data, i)
+  let rest = sum_from(data, i + 1)
+  ret b + rest
+}
+
+cell sum_bytes : fn(data: bytes) -> u64
+  fuel 100_000
+  pure
+{
+  ret sum_from(data, 0)
+}
+EOF
+"$AXI_REAL" compile "$TMPD/bytesprobe.axi" -o "$TMPD/bytesprobe.axb" \
+    --signing-key "$SEED" >/dev/null 2>&1 || fail "bytes probe compile failed"
+[ "$("$AXI_REAL" run "$TMPD/bytesprobe.axb" sum_bytes abc --trusted-key "$PUB")" = "u64 294" ] \
+    || fail "bytes sum (abc=97+98+99)"
+[ "$("$AXI_REAL" run "$TMPD/bytesprobe.axb" sum_bytes "" --trusted-key "$PUB")" = "u64 0" ] \
+    || fail "bytes sum (empty)"
+
 # Recorder/replay facts from a real episode (W08): the settle cell consumes
 # facts produced by axi run --record / axi replay under a recorder identity
 # distinct from the producer — never hand-waved booleans.
