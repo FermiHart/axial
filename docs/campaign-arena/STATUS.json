@@ -53,7 +53,9 @@
     {
       "id": "W07",
       "title": "Signed arena policy admission + revocation",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-arena (node --test arena-admission-v2)",
+      "evidence": "3/3 node tests: signed admit+evaluate, BadDigest/BadSignature/UntrustedProducer refusals, monotonic durable revocation across loader restart"
     },
     {
       "id": "W08",
@@ -171,5 +173,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W07"
+  "next": "W08"
 }

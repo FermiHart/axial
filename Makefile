@@ -87,6 +87,7 @@ gate-dist: dev $(BUILD)/axi-dossier
 
 gate-arena: dev
 	AXI=$(abspath $(AXI)) sh tests/arena-cells.sh
+	node --test --test-concurrency=1 tests/arena-admission-v2.test.cjs
 
 gate-audit: $(AUDIT_BIN)
 	@set -e; for test in $(AUDIT_BIN); do "$$test"; done
