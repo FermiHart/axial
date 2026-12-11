@@ -193,7 +193,9 @@
     {
       "id": "W57",
       "title": "External audit + trust statement",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (trust.test.cjs)",
+      "evidence": "TRUST.md evidence pack (custody/verification/limits) + verify-trust.sh one-shot gate runner"
     },
     {
       "id": "W58",
@@ -211,5 +213,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W57"
+  "next": "W58"
 }
