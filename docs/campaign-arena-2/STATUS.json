@@ -39,7 +39,9 @@
     {
       "id": "W35",
       "title": "Signed admission loader wired into host",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (policy-admission.test.cjs)",
+      "evidence": "host loads cells only through signed manifest admission (fail-closed); sign-policy CLI; tampered/revoked refuse"
     },
     {
       "id": "W36",
@@ -167,5 +169,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W35"
+  "next": "W36"
 }
