@@ -207,13 +207,17 @@
     {
       "id": "W59",
       "title": "Season 1 public launch",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (frontend.test.cjs)",
+      "evidence": "GET /season1.json sanitized (no seeds, counts by kind) + season page; catalog live under operator config"
     },
     {
       "id": "W60",
       "title": "Campaign checkpoint + next backlog",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "checkpoint: REPORT.md + audit CI on push",
+      "evidence": "Phase 2 complete W31-W60; Axial gates 71+dist+arena+identity PASS locally; host 78/78; honest limits recorded (live keys are deploy config, unshare is dev backend, recorder is subprocess boundary)"
     }
   ],
-  "next": "W59"
+  "next": "next campaign seed in REPORT.md backlog"
 }
