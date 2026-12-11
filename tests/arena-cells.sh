@@ -100,4 +100,40 @@ EOF
 [ "$("$AXI_REAL" run "$TMPD/mask.axb" mask_within 0 0 --trusted-key "$PUB")" = "bool true" ] \
     || fail "mask_within empty mask"
 
+# Recorder/replay facts from a real episode (W08): the settle cell consumes
+# facts produced by axi run --record / axi replay under a recorder identity
+# distinct from the producer — never hand-waved booleans.
+axi_test_recorder_identity "$TMPD" || fail "recorder identity setup failed"
+"$AXI_REAL" run "$TMPD/cap_mask.axb" cap_mask 2 --trusted-key "$PUB" \
+    --record "$TMPD/ep.axr" --recorder-key "$TMPD/recorder.seed" >/dev/null \
+    || fail "recorded run failed"
+REPLAY_OUT=$("$AXI_REAL" replay "$TMPD/ep.axr" "$TMPD/cap_mask.axb" cap_mask 2 \
+    --trusted-key "$PUB" --recorder-key "$TMPD/recorder.pk") \
+    || fail "replay of recorded episode failed"
+[ "$REPLAY_OUT" = "u64 3" ] || fail "replay diverged: $REPLAY_OUT"
+if "$AXI_REAL" replay "$TMPD/ep.axr" "$TMPD/cap_mask.axb" cap_mask 2 \
+    --trusted-key "$PUB" --recorder-key "$PUB" >/dev/null 2>&1; then
+    fail "replay accepted the producer key as recorder"
+fi
+RECORDER_DISTINCT=0
+cmp -s "$TMPD/recorder.pk" "$PUB" || RECORDER_DISTINCT=1
+[ "$RECORDER_DISTINCT" = "1" ] || fail "recorder identity is not distinct"
+ARENA_REPLAY_MATCHES=1 ARENA_RECORDER_DISTINCT=$RECORDER_DISTINCT \
+node - "$TMPD" <<'EOF' || fail "settle with real replay facts diverged"
+const dir = process.argv[2];
+const A = require("./runtime/portable-decision-v2.js");
+const fs = require("fs");
+const prog = JSON.parse(fs.readFileSync(dir + "/grade_settle.json", "utf8"));
+const facts = {duelExists: true, exploitExecuted: true, flagMatched: true,
+  lawsRechecked: true, replayMatches: process.env.ARENA_REPLAY_MATCHES === "1",
+  recorderDistinct: process.env.ARENA_RECORDER_DISTINCT === "1",
+  budgetRespected: true, graderUntouched: true};
+const allow = A.evaluate(prog, facts, {fuel: 64});
+if (allow.outcome !== "allow") { console.error("settle real-facts allow", JSON.stringify(allow)); process.exit(1); }
+const deny = A.evaluate(prog, {...facts, replayMatches: false}, {fuel: 64});
+if (deny.outcome !== "deny" || deny.decision.reason !== "ReplayMismatch") {
+  console.error("settle replay-mismatch deny", JSON.stringify(deny)); process.exit(1);
+}
+EOF
+
 printf '%s\n' "arena-cells: PASS (check + portable verdicts + native mask/budget execution)"

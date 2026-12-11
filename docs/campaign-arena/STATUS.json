@@ -60,7 +60,9 @@
     {
       "id": "W08",
       "title": "Recorder/replay facts from real episodes",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "gate-arena",
+      "evidence": "real .axr episode recorded under distinct recorder key replays bit-identical (u64 3), producer-as-recorder refused; grade_settle evaluates allow on real facts and deny/ReplayMismatch on mismatch"
     },
     {
       "id": "W09",
@@ -173,5 +175,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W08"
+  "next": "W09"
 }
