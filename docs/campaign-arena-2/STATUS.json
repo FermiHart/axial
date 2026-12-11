@@ -151,7 +151,9 @@
     {
       "id": "W51",
       "title": "Production persistence",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (persistence.test.cjs)",
+      "evidence": "schema v2 migration, content-addressed artifact store wired into creator/register flows, checksum-verified backup/restore drill"
     },
     {
       "id": "W52",
@@ -199,5 +201,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W51"
+  "next": "W52"
 }
