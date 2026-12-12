@@ -1,0 +1,30 @@
+{
+  "schema": "axial.campaign.v1",
+  "campaign_id": "AXIAL-ARENA-30-III",
+  "repository": "FermiHart/axial",
+  "plan": "PLAN.md",
+  "baseline": {"commit": "5d52771", "note": "ARENA-30 II complete, audit green"},
+  "waves": [
+    {"id": "W61", "title": "Pricing & live credits (plans)", "state": "PENDING"},
+    {"id": "W62", "title": "Paywall moments by plan", "state": "PENDING"},
+    {"id": "W63", "title": "Bounty marketplace v1 (escrow, 15% take)", "state": "PENDING"},
+    {"id": "W64", "title": "Sponsor seasons", "state": "PENDING"},
+    {"id": "W65", "title": "Enterprise Vault checkout", "state": "PENDING"},
+    {"id": "W66", "title": "Shareable replay cards (SVG OG)", "state": "PENDING"},
+    {"id": "W67", "title": "Programmatic SEO pages", "state": "PENDING"},
+    {"id": "W68", "title": "Referral credits", "state": "PENDING"},
+    {"id": "W69", "title": "Live events (title matches)", "state": "PENDING"},
+    {"id": "W70", "title": "Creator quests", "state": "PENDING"},
+    {"id": "W71", "title": "Retention telemetry + cohorts", "state": "PENDING"},
+    {"id": "W72", "title": "Churn-risk engine v1", "state": "PENDING"},
+    {"id": "W73", "title": "Adaptive matchmaking recommendations", "state": "PENDING"},
+    {"id": "W74", "title": "Lifecycle save plays (A/B)", "state": "PENDING"},
+    {"id": "W75", "title": "Growth checkpoint", "state": "PENDING"},
+    {"id": "W76", "title": "Dynamic bounty pricing engine", "state": "PENDING"},
+    {"id": "W77", "title": "Teams & leagues", "state": "PENDING"},
+    {"id": "W78", "title": "White-label duel embed widget", "state": "PENDING"},
+    {"id": "W79", "title": "Enterprise compliance evidence pack", "state": "PENDING"},
+    {"id": "W80", "title": "Final checkpoint + next backlog", "state": "PENDING"}
+  ],
+  "next": "W61"
+}
