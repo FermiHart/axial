@@ -53,7 +53,9 @@
     {
       "id": "W67",
       "title": "Programmatic SEO pages",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (seo.test.cjs)",
+      "evidence": "challenge pages render public params w/o seeds; versus pages report provider config; suite 89/89"
     },
     {
       "id": "W68",
@@ -121,5 +123,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W67"
+  "next": "W68"
 }
