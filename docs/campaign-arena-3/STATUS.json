@@ -25,7 +25,9 @@
     {
       "id": "W63",
       "title": "Bounty marketplace v1 (escrow, 15% take)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (marketplace.test.cjs)",
+      "evidence": "escrow debit at publish (402 unfunded), 85/15 settle split, board excludes settled, refund restores + 409 after settle; suite 84/84"
     },
     {
       "id": "W64",
@@ -113,5 +115,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W63"
+  "next": "W64"
 }
