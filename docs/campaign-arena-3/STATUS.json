@@ -137,7 +137,9 @@
     {
       "id": "W79",
       "title": "Enterprise compliance evidence pack",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (compliance.test.cjs)",
+      "evidence": "compliance pack fields + integrity checks verified; admin-gated; suite 106/106"
     },
     {
       "id": "W80",
@@ -145,5 +147,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W79"
+  "next": "W80"
 }
