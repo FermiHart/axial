@@ -74,8 +74,10 @@
     {
       "id": "W90",
       "title": "Final checkpoint + next backlog",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "checkpoint: Axial gates + audit CI on push",
+      "evidence": "Phase 4 complete W81-W90; REPORT.md written; next backlog seeded (org keys, separate recorder/grader hosts, signup SLA, learned curves at volume, proof v2)"
     }
   ],
-  "next": "W90"
+  "next": "next campaign seed in REPORT.md"
 }
