@@ -32,7 +32,9 @@
     {
       "id": "W84",
       "title": "Challenge reports + hide enforcement",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (reports.test.cjs)",
+      "evidence": "report->hide blocks new duels (403) and removes from listings/market; dismiss path recorded"
     },
     {
       "id": "W85",
@@ -65,5 +67,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W84"
+  "next": "W85"
 }
