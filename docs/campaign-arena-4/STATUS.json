@@ -39,7 +39,9 @@
     {
       "id": "W85",
       "title": "Learned dynamic bounty curves",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (curve.test.cjs + pricing units)",
+      "evidence": "median implied base learned from settled bounty (0.1 gross -> 0.0852 after scarcity factor), applied base feeds quotes; suite 114/114"
     },
     {
       "id": "W86",
@@ -67,5 +69,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W85"
+  "next": "W86"
 }
