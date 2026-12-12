@@ -46,7 +46,9 @@
     {
       "id": "W66",
       "title": "Shareable replay cards (SVG OG)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (share.test.cjs)",
+      "evidence": "SVG card per settled duel with verdict accent; no secret in image; suite 87/87"
     },
     {
       "id": "W67",
@@ -119,5 +121,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W66"
+  "next": "W67"
 }
