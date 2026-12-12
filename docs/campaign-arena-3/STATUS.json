@@ -102,7 +102,9 @@
     {
       "id": "W74",
       "title": "Lifecycle save plays (A/B)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (saveplays.test.cjs)",
+      "evidence": "credit rescues balance, pause blocks submit (403), resume restores settle; plays recorded with variant arm; suite 100/100"
     },
     {
       "id": "W75",
@@ -135,5 +137,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W74"
+  "next": "W75"
 }
