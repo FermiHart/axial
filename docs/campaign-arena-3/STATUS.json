@@ -74,7 +74,9 @@
     {
       "id": "W70",
       "title": "Creator quests",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (quests.test.cjs)",
+      "evidence": "first-publish pays once after publishing (409 before/after), trap-of-week computed from settles and pays creator; suite 92/92"
     },
     {
       "id": "W71",
@@ -127,5 +129,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W70"
+  "next": "W71"
 }
