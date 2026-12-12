@@ -18,7 +18,9 @@
     {
       "id": "W62",
       "title": "Paywall moments by plan",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (paywall.test.cjs)",
+      "evidence": "private/panel/steps gates return 402 PlanRequired under economy; pro unlocks each; suite 82/82"
     },
     {
       "id": "W63",
@@ -111,5 +113,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W62"
+  "next": "W63"
 }
