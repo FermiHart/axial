@@ -123,7 +123,9 @@
     {
       "id": "W77",
       "title": "Teams & leagues",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (teams.test.cjs)",
+      "evidence": "team create/dup/invalid handling; standings aggregate member settled wins only; suite 104/104"
     },
     {
       "id": "W78",
@@ -141,5 +143,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W77"
+  "next": "W78"
 }
