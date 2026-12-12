@@ -18,7 +18,9 @@
     {
       "id": "W82",
       "title": "Recorder/grader daemon separation",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (daemon.test.cjs)",
+      "evidence": "recorder+grader loop services handle batched requests per process; client daemon-command routing verified"
     },
     {
       "id": "W83",
@@ -61,5 +63,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W82"
+  "next": "W83"
 }
