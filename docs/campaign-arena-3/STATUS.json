@@ -81,7 +81,9 @@
     {
       "id": "W71",
       "title": "Retention telemetry + cohorts",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (retention.test.cjs)",
+      "evidence": "events persisted for publish/settle/credit/plan; cohorts endpoint verified solver+creator stats; suite 94/94"
     },
     {
       "id": "W72",
@@ -129,5 +131,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W71"
+  "next": "W72"
 }
