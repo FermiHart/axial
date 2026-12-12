@@ -25,7 +25,9 @@
     {
       "id": "W83",
       "title": "Creator signup + moderation queue + issued keys",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (signup.test.cjs)",
+      "evidence": "pending signup cannot publish (401); approval issues ak_ key that publishes; revoke cuts access; keys hashed at rest"
     },
     {
       "id": "W84",
@@ -63,5 +65,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W83"
+  "next": "W84"
 }
