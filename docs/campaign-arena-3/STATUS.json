@@ -32,7 +32,9 @@
     {
       "id": "W64",
       "title": "Sponsor seasons",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (sponsors.test.cjs)",
+      "evidence": "sponsor payment credits platform ledger and surfaces on /season1.json; suite 85/85"
     },
     {
       "id": "W65",
@@ -115,5 +117,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W64"
+  "next": "W65"
 }
