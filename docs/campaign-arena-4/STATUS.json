@@ -53,7 +53,9 @@
     {
       "id": "W87",
       "title": "Regional deployment shape + federation summary",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (regions.test.cjs)",
+      "evidence": "region in /ready + federation summary counts; eu-west compose override isolated volume; REGIONS.md honesty note"
     },
     {
       "id": "W88",
@@ -71,5 +73,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W87"
+  "next": "W88"
 }
