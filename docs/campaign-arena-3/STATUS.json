@@ -116,7 +116,9 @@
     {
       "id": "W76",
       "title": "Dynamic bounty pricing engine",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (pricing.test.cjs)",
+      "evidence": "quote monotonic in difficulty/age/scarcity with age cap; set-bounty escrows/releases delta (402 unfunded); suite 102/102"
     },
     {
       "id": "W77",
@@ -139,5 +141,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W76"
+  "next": "W77"
 }
