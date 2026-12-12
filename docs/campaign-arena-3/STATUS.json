@@ -109,7 +109,9 @@
     {
       "id": "W75",
       "title": "Growth checkpoint",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (growth.test.cjs)",
+      "evidence": "growth snapshot aggregates activation/money from ledger+events (no fabricated numbers); suite 101/101"
     },
     {
       "id": "W76",
@@ -137,5 +139,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W75"
+  "next": "W76"
 }
