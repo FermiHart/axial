@@ -60,7 +60,9 @@
     {
       "id": "W88",
       "title": "Tenant enforcement on duel creation",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (tenant-enforce.test.cjs)",
+      "evidence": "outsider + rival-tenant duels 403 TenantMismatch; member duel 201"
     },
     {
       "id": "W89",
@@ -73,5 +75,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W88"
+  "next": "W89"
 }
