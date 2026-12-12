@@ -1,0 +1,20 @@
+{
+  "schema": "axial.campaign.v1",
+  "campaign_id": "AXIAL-ARENA-30-IV",
+  "repository": "FermiHart/axial",
+  "plan": "PLAN.md",
+  "baseline": {"commit": "31c0565", "note": "ARENA-30 II + III Moneyball complete, audit green"},
+  "waves": [
+    {"id": "W81", "title": "Multi-tenancy registry + tagged challenges", "state": "PENDING"},
+    {"id": "W82", "title": "Recorder/grader daemon separation", "state": "PENDING"},
+    {"id": "W83", "title": "Creator signup + moderation queue + issued keys", "state": "PENDING"},
+    {"id": "W84", "title": "Challenge reports + hide enforcement", "state": "PENDING"},
+    {"id": "W85", "title": "Learned dynamic bounty curves", "state": "PENDING"},
+    {"id": "W86", "title": "Bounded proof certificates (math track)", "state": "PENDING"},
+    {"id": "W87", "title": "Regional deployment shape + federation summary", "state": "PENDING"},
+    {"id": "W88", "title": "Tenant enforcement on duel creation", "state": "PENDING"},
+    {"id": "W89", "title": "Public status surface", "state": "PENDING"},
+    {"id": "W90", "title": "Final checkpoint + next backlog", "state": "PENDING"}
+  ],
+  "next": "W81"
+}
