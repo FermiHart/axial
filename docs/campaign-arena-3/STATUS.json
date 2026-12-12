@@ -67,7 +67,9 @@
     {
       "id": "W69",
       "title": "Live events (title matches)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (events.test.cjs)",
+      "evidence": "event lifecycle derived upcoming/live/ended; duplicates 409, invalid window 400; events page; suite 91/91"
     },
     {
       "id": "W70",
@@ -125,5 +127,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W69"
+  "next": "W70"
 }
