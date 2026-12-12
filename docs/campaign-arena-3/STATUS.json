@@ -39,7 +39,9 @@
     {
       "id": "W65",
       "title": "Enterprise Vault checkout",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (enterprise.test.cjs)",
+      "evidence": "enterprise provision grants 1000 credits; vault requires tenant account under economy; usage export fields verified; suite 86/86"
     },
     {
       "id": "W66",
@@ -117,5 +119,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W65"
+  "next": "W66"
 }
