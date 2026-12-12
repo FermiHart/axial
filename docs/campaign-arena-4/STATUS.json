@@ -67,7 +67,9 @@
     {
       "id": "W89",
       "title": "Public status surface",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (status.test.cjs)",
+      "evidence": "/status fields + page served; counts derived live from store"
     },
     {
       "id": "W90",
@@ -75,5 +77,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W89"
+  "next": "W90"
 }
