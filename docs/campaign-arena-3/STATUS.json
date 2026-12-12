@@ -60,7 +60,9 @@
     {
       "id": "W68",
       "title": "Referral credits",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (referrals.test.cjs)",
+      "evidence": "bilateral once-only credits; reuse/self/second-referral refuse; dead balance-guard ordering bug fixed; suite 90/90"
     },
     {
       "id": "W69",
@@ -123,5 +125,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W68"
+  "next": "W69"
 }
