@@ -46,7 +46,9 @@
     {
       "id": "W86",
       "title": "Bounded proof certificates (math track)",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (proof.test.cjs)",
+      "evidence": "evaluator unit (fuel/malformed fail-closed), all 4 templates certify, lit-cheat refuses, duel settles allow"
     },
     {
       "id": "W87",
@@ -69,5 +71,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W86"
+  "next": "W87"
 }
