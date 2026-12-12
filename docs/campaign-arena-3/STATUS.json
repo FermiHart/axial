@@ -88,7 +88,9 @@
     {
       "id": "W72",
       "title": "Churn-risk engine v1",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (churn.test.cjs)",
+      "evidence": "transparent rule scoring unit-verified (dormant/streak/spend/zero-balance); endpoint ranks stale solver first, admin-gated; suite 97/97"
     },
     {
       "id": "W73",
@@ -131,5 +133,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W72"
+  "next": "W73"
 }
