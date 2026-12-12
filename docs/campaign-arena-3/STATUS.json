@@ -130,7 +130,9 @@
     {
       "id": "W78",
       "title": "White-label duel embed widget",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (embed.test.cjs)",
+      "evidence": "branded embed renders settled summary without secret; accent validated w/ fallback; frame-ancestors header; suite 105/105"
     },
     {
       "id": "W79",
@@ -143,5 +145,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W78"
+  "next": "W79"
 }
