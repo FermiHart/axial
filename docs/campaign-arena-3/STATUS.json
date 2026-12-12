@@ -95,7 +95,9 @@
     {
       "id": "W73",
       "title": "Adaptive matchmaking recommendations",
-      "state": "PENDING"
+      "state": "DONE",
+      "gate": "arena host npm test (recommend.test.cjs)",
+      "evidence": "flow-zone ranking unit+endpoint verified; won/own excluded; suite 99/99"
     },
     {
       "id": "W74",
@@ -133,5 +135,5 @@
       "state": "PENDING"
     }
   ],
-  "next": "W73"
+  "next": "W74"
 }
